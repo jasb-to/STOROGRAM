@@ -19,6 +19,7 @@ function collectRecent(plan) {
 
 export default function HomeScreen({ library, onOpenLibrary, onImport, onRescan, onSetBackupDestination, busy = false }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [settingsError, setSettingsError] = useState("");
   const [saving, setSaving] = useState(false);
   const recent = useMemo(() => collectRecent(library), [library]);
@@ -88,6 +89,19 @@ export default function HomeScreen({ library, onOpenLibrary, onImport, onRescan,
           )}
           {busy && <p className="mt-4 text-xs font-bold text-[#85A180]">Preparing your photo collection…</p>}
         </section>
+          <div className="mt-6 w-full max-w-3xl">
+            <button type="button" onClick={() => setGuideOpen((open) => !open)} aria-expanded={guideOpen} className="mx-auto flex items-center gap-2 rounded-full border border-white bg-white px-5 py-3 text-xs font-extrabold text-[#71866D] shadow-sm transition hover:bg-[#F7FAF5]"><Sparkles size={15}/> {guideOpen ? "Hide the simple guide" : "New here? Show me how STOROGRAM works"}</button>
+            {guideOpen && <div className="mt-4 rounded-[26px] border border-white bg-white/90 p-5 text-left shadow-soft sm:p-7">
+              <h2 className="text-lg font-black text-[#424A43]">STOROGRAM — the really simple guide</h2>
+              <ol className="mt-4 space-y-4">
+                <li className="flex gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#F0F7EC] text-sm font-black text-[#78A875]">1</span><div><div className="text-sm font-extrabold text-[#4A514A]">Find your photos</div><p className="mt-1 text-xs font-semibold leading-5 text-[#929B90]">Choose the folder where your photos live now. This is the original folder — STOROGRAM leaves it alone.</p></div></li>
+                <li className="flex gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#F0F7EC] text-sm font-black text-[#78A875]">2</span><div><div className="text-sm font-extrabold text-[#4A514A]">Choose where to save a copy</div><p className="mt-1 text-xs font-semibold leading-5 text-[#929B90]">Pick a different folder, ideally on a drive with plenty of space. STOROGRAM copies the photos there first.</p></div></li>
+                <li className="flex gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#F0F7EC] text-sm font-black text-[#78A875]">3</span><div><div className="text-sm font-extrabold text-[#4A514A]">Let STOROGRAM do its thing</div><p className="mt-1 text-xs font-semibold leading-5 text-[#929B90]">It looks for photo dates, standout shots, screenshots and possible duplicates. You can watch the Sorting Theater while it works.</p></div></li>
+                <li className="flex gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#F0F7EC] text-sm font-black text-[#78A875]">4</span><div><div className="text-sm font-extrabold text-[#4A514A]">Explore your library</div><p className="mt-1 text-xs font-semibold leading-5 text-[#929B90]">Browse photos by year or category. Any file-moving or duplicate-trashing action is shown for review and needs your confirmation.</p></div></li>
+              </ol>
+              <p className="mt-5 rounded-xl bg-[#F5F7F3] p-3 text-[11px] font-bold leading-5 text-[#788174]">Tip: keep your original photo folder as it is. Your new backup copy is the one STOROGRAM uses.</p>
+            </div>}
+          </div>
         <footer className="flex items-center justify-center gap-2 pb-1 text-center text-[10px] font-bold text-[#A7ABB2]"><ShieldCheck size={13} className="text-[#83AE7D]"/> Photos are copied and analysed locally. Source files are never changed.</footer>
       </div>
 
