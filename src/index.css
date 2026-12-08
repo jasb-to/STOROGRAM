@@ -1,6 +1,7 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
 :root {
   font-family: "Nunito", sans-serif;
   color: #30333B;
@@ -8,9 +9,27 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 * { box-sizing: border-box; }
 html, body, #root { min-height: 100%; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: #F5F5F7; }
 button { font: inherit; }
 ::selection { background: rgba(118,168,117,.2); }
+
+.tray-blue { background: linear-gradient(145deg, #E9F2FB, #DCEAF8); }
+.tray-green { background: linear-gradient(145deg, #EDF6E9, #E0EEDC); }
+.tray-yellow { background: linear-gradient(145deg, #FFF7DF, #F9EDC9); }
+.tray-grey { background: linear-gradient(145deg, #F0F1F3, #E5E7EA); }
+.tray-blue .tray-icon { background: #D7E7F7; color: #668DB9; }
+.tray-green .tray-icon { background: #D8EBD3; color: #6D9D69; }
+.tray-yellow .tray-icon { background: #F8E9B9; color: #B58D36; }
+.tray-grey .tray-icon { background: #DFE2E6; color: #858C97; }
+.tray-blue .text-2xl, .tray-blue .text-xl { color: #668DB9; }
+.tray-green .text-2xl, .tray-green .text-xl { color: #6D9D69; }
+.tray-yellow .text-2xl, .tray-yellow .text-xl { color: #B58D36; }
+.tray-grey .text-2xl, .tray-grey .text-xl { color: #858C97; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
