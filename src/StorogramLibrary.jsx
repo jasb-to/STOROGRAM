@@ -44,7 +44,7 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
       className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
       <div className="relative overflow-hidden rounded-[15px] bg-[#ECEEF0]">
         {!loaded && <div className="absolute inset-0 min-h-32 animate-pulse bg-[#ECEEF0]" />}
-        <img src={photo.src} alt="" loading="lazy" draggable="false" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)}
+        <img src={photo.src} alt="" loading={photo.order < 8 ? "eager" : "lazy"} fetchPriority={photo.order < 4 ? "high" : "auto"} decoding="async" draggable="false" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)}
           className="block h-auto max-h-[520px] min-h-24 w-full select-none object-cover" />
         <div className={"absolute inset-x-0 top-0 flex items-center justify-between p-2 transition-opacity " + (selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
           <button type="button" aria-label={selected ? "Deselect photo" : "Select photo"} onClick={() => onToggle(photo.id)}
@@ -278,7 +278,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   return (
     <main className="flex h-screen min-h-[620px] flex-col overflow-hidden bg-[#F5F5F7] font-nunito text-[#30343B]">
       <header className="z-20 flex h-[76px] shrink-0 items-center justify-between border-b border-[#E8E9EC] bg-[#F9F9FA]/95 px-4 shadow-[0_2px_12px_rgba(40,45,55,.035)] backdrop-blur sm:px-7">
-        <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-sm"><Images size={21} /></div><div><div className="text-base font-black tracking-[-.5px]">STOROGRAM</div><div className="text-[9px] font-extrabold tracking-[1.5px] text-[#A2A6AE]">YOUR MEMORY LIBRARY</div></div></div>
+        <button type="button" onClick={onBack} aria-label="Go to STOROGRAM home" title="Go to Home" className="flex items-center gap-3 rounded-xl text-left transition hover:opacity-75 focus:outline-none focus:ring-2 focus:ring-[#78A875]"><div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-sm"><Images size={21} /></div><div><div className="text-base font-black tracking-[-.5px]">STOROGRAM</div><div className="text-[9px] font-extrabold tracking-[1.5px] text-[#A2A6AE]">YOUR MEMORY LIBRARY</div><div className="text-[9px] font-bold text-[#78A875]">Click to go Home</div></div></button>
         <div className="flex items-center gap-2 rounded-full border border-[#E5E8E3] bg-white px-3 py-2 text-[10px] font-extrabold text-[#6F9870]"><ShieldCheck size={14} /> PRIVATE & LOCAL</div>
       </header>
 
