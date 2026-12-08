@@ -44,7 +44,7 @@ export default function App() {
   }, []);
 
   const startRescan = useCallback(() => {
-    const folderPath = library?.source_root || library?._settings?.backup_destination;
+    const folderPath = library?._settings?.backup_destination || library?.source_root;
     if (!folderPath) {
       startImport();
       return;
