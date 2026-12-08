@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-STOROGRAM local photo analysis engine.
+STOROGRAM local photo analysis and reviewed file-action engine.
 
-This script is deliberately non-destructive: it reads image files and writes a
-JSON sorting plan. It never moves, renames, or deletes source photos.
+Analysis mode is read-only and writes a JSON sorting plan. Separate, explicit
+file-action mode can move year-bucket photos to a chosen destination or send
+identified duplicate copies to the operating system Trash/Recycle Bin. It has
+no permanent-delete operation.
 
 Install:
-    python -m pip install Pillow ImageHash
+    python -m pip install Pillow ImageHash send2trash
     python -m pip install pillow-heif       # optional HEIC/HEIF decoding
 
 Run:
