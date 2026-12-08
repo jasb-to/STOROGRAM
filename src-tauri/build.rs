@@ -1,28 +1,86 @@
 use std::{fs, path::Path};
 
-// Keep a valid fallback app icon in source archives where generated local assets
-// are not present. Existing branded icons are never overwritten.
-const FALLBACK_ICON_BASE64: &str = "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";
-
-fn decode_base64(input: &str) -> Vec<u8> {
-    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = Vec::with_capacity(input.len() * 3 / 4);
-    let mut accumulator: u32 = 0;
-    let mut bits = 0;
-    for byte in input.bytes() {
-        if byte == b'=' { break; }
-        let value = match TABLE.iter().position(|candidate| *candidate == byte) {
-            Some(value) => value as u32,
-            None => continue,
-        };
-        accumulator = ((accumulator << 6) | value) & 0x00FF_FFFF;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            output.push(((accumulator >> bits) & 0xFF) as u8);
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for byte in bytes {
+        crc ^= *byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
         }
     }
-    output
+    !crc
+}
+
+fn chunk(output: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    output.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    output.extend_from_slice(kind);
+    output.extend_from_slice(data);
+    let mut checksum = Vec::with_capacity(4 + data.len());
+    checksum.extend_from_slice(kind);
+    checksum.extend_from_slice(data);
+    output.extend_from_slice(&crc32(&checksum).to_be_bytes());
+}
+
+fn fallback_png() -> Vec<u8> {
+    const W: usize = 512;
+    const H: usize = 512;
+    let mut raw = Vec::with_capacity(H * (1 + W * 4));
+    for y in 0..H {
+        raw.push(0); // PNG filter: None
+        for x in 0..W {
+            let mut color = [248u8, 247, 243, 255];
+            // Rounded, pale-green photo frame.
+            let in_back = (112..386).contains(&x) && (126..354).contains(&y);
+            let in_front = (92..366).contains(&x) && (158..386).contains(&y);
+            if in_back { color = [219, 229, 218, 255]; }
+            if in_front { color = [255, 255, 255, 255]; }
+            let back_border = in_back && (x < 124 || x >= 374 || y < 138 || y >= 342);
+            let front_border = in_front && (x < 106 || x >= 352 || y < 172 || y >= 372);
+            if back_border || front_border { color = [93, 126, 99, 255]; }
+            // Little sun and a simple green mountain silhouette.
+            let dx = x as i32 - 310;
+            let dy = y as i32 - 219;
+            if dx * dx + dy * dy <= 24 * 24 { color = [236, 190, 117, 255]; }
+            if in_front && y >= 264 && y <= 370 {
+                let mountain = (x as i32 >= 112 + (346 - y as i32).abs())
+                    || (x as i32 >= 194 - (y as i32 - 264).abs())
+                    || (x as i32 >= 246 + (316 - y as i32).abs());
+                if mountain { color = [143, 177, 143, 255]; }
+            }
+            raw.extend_from_slice(&color);
+        }
+    }
+
+    // A zlib stream containing uncompressed DEFLATE blocks.
+    let mut zlib = vec![0x78, 0x01];
+    let mut offset = 0;
+    while offset < raw.len() {
+        let count = (raw.len() - offset).min(65_535);
+        let final_block = offset + count == raw.len();
+        zlib.push(if final_block { 1 } else { 0 });
+        let len = count as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + count]);
+        offset += count;
+    }
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for byte in &raw {
+        a = (a + *byte as u32) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(W as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(H as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    png
 }
 
 fn main() {
@@ -30,8 +88,7 @@ fn main() {
     let icon_path = icon_dir.join("icon.png");
     if !icon_path.exists() {
         fs::create_dir_all(&icon_dir).expect("Could not create Tauri icon directory");
-        fs::write(&icon_path, decode_base64(FALLBACK_ICON_BASE64))
-            .expect("Could not create fallback STOROGRAM icon");
+        fs::write(&icon_path, fallback_png()).expect("Could not create fallback STOROGRAM icon");
     }
-    tauri_build::build()
+    tauri_build::build();
 }
