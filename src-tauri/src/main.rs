@@ -145,12 +145,10 @@ fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<
         }
     }
 
-    let mut frontend_plan = plan.clone();
-    if let Some(object) = frontend_plan.as_object_mut() {
-        object.insert("_plan_path".into(), Value::String(output_path.to_string_lossy().to_string()));
-    }
-    emit_json(&app, "analysis_complete", frontend_plan.clone());
-    Ok(frontend_plan)
+    // persist_merged_library has already attached the durable AppData library path.
+    // File actions must always read and update library.json, never the temporary cache plan.
+    emit_json(&app, "analysis_complete", plan.clone());
+    Ok(plan)
 }
 
 #[tauri::command]
