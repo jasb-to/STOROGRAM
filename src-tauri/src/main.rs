@@ -271,6 +271,7 @@ async fn execute_file_actions(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions])
         .run(tauri::generate_context!())
         .expect("error while running STOROGRAM");
