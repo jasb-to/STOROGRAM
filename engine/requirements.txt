@@ -1,0 +1,4 @@
+Pillow>=10.0.0
+ImageHash>=4.3.1
+# Optional: enables HEIC/HEIF decoding through Pillow
+pillow-heif>=0.16.0
