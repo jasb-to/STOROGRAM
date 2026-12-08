@@ -233,6 +233,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
                 </div>
               </div>
               <div className="mt-4 rounded-2xl bg-[#F0F7EC] px-4 py-3 text-center text-xs font-bold leading-5 text-[#71866D]">Don't worry — your original photos stay exactly where they are. STOROGRAM works with the safe copy.</div>
+              {error && <p role="alert" className="mt-3 rounded-xl bg-[#FFF1ED] px-4 py-3 text-xs font-bold leading-5 text-[#B56E61]">{error}</p>}
               <button type="button" disabled={!selectedSource || !selectedDestination || selectedSource === selectedDestination} onClick={selectFolder} className="mt-5 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-4 text-sm font-extrabold text-white shadow-lg transition hover:bg-[#679765] disabled:cursor-not-allowed disabled:bg-[#B8C8B5]">Copy My Photos & Get Started <ChevronRight size={18}/></button>
             </>}
           </div>}
