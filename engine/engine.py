@@ -484,6 +484,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         total = len(jobs)
         emit({"type": "start", "stage": "move_years", "total": total})
         moved = skipped = failed = 0
+        moved_files = []
         errors = []
         for index, (year, raw_source) in enumerate(jobs, start=1):
             try:
@@ -501,6 +502,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     continue
                 target = collision_safe_path(year_dir, source)
                 shutil.move(str(source), str(target))
+                moved_files.append({"source": str(source), "destination": str(target), "year": year})
                 moved += 1
             except FileNotFoundError:
                 skipped += 1
@@ -517,7 +519,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     "percent": round(index / total * 100, 2) if total else 100,
                 })
         summary = {"type": "complete", "action_type": action_type, "destination": str(destination_root),
-                   "total": total, "moved": moved, "skipped": skipped, "failed": failed, "errors": errors}
+                   "total": total, "moved": moved, "skipped": skipped, "failed": failed, "moved_files": moved_files, "errors": errors}
         emit(summary)
         return summary
 
@@ -533,6 +535,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
     emit({"type": "start", "stage": "trash_duplicates", "total": total})
     trashed = skipped = failed = 0
     errors = []
+    trashed_paths = []
     seen = set()
     for index, raw_path in enumerate(duplicates, start=1):
         try:
@@ -549,6 +552,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             else:
                 seen.add(str(source))
                 send2trash(str(source))
+                trashed_paths.append(str(source))
                 trashed += 1
         except FileNotFoundError:
             skipped += 1
@@ -565,7 +569,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 "percent": round(index / total * 100, 2) if total else 100,
             })
     summary = {"type": "complete", "action_type": action_type, "destination": "",
-               "total": total, "trashed": trashed, "skipped": skipped, "failed": failed, "errors": errors}
+               "total": total, "trashed": trashed, "skipped": skipped, "failed": failed, "trashed_paths": trashed_paths, "errors": errors}
     emit(summary)
     return summary
 
