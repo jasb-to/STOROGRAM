@@ -85,7 +85,7 @@ export default function StorogramTheater() {
     pendingPhotos.forEach((photo) => { if (sorted.has(photo.id) && result[photo.bucket]) result[photo.bucket].push(photo); });
     return result;
   }, [pendingPhotos, sorted]);
-  const yearDefinition = { ...definitions[0], title: planSummary?.years ? planSummary.years + " Photo Years" : "Your Photo Years" };
+  const yearDefinition = { ...definitions[0], title: planSummary?.yearLabels?.length ? planSummary.yearLabels.join(", ") : "Your Photo Years" };
 
   useEffect(() => {
     let unlistenProgress, unlistenComplete, unlistenError, mounted = true;
@@ -104,7 +104,7 @@ export default function StorogramTheater() {
           const photos = makePhotoList(plan);
           setPendingPhotos(photos);
           setSortedIds([]);
-          setPlanSummary({ totalFound: plan.total_found ?? photos.length, totalProcessed: plan.total_processed ?? photos.length, failed: plan.failed_count ?? 0, years: Object.keys(plan.buckets?.years ?? {}).length });
+          setPlanSummary({ totalFound: plan.total_found ?? photos.length, totalProcessed: plan.total_processed ?? photos.length, failed: plan.failed_count ?? 0, years: Object.keys(plan.buckets?.years ?? {}).length, yearLabels: Object.keys(plan.buckets?.years ?? {}).sort() });
           setScan({ processed: plan.total_found ?? photos.length, total: plan.total_found ?? photos.length, percent: 100 });
           setPhase(photos.length ? "sorting" : "complete");
           setRunKey((value) => value + 1);
