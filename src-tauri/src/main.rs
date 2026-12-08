@@ -41,7 +41,7 @@ fn collect_photo_paths(plan: &Value) -> Vec<PathBuf> {
     paths
 }
 
-fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
+fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<String>) -> Result<Value, String> {
     let folder = PathBuf::from(folder_path.trim()).canonicalize()
         .map_err(|e| format!("Could not open selected folder: {e}"))?;
     if !folder.is_dir() {
@@ -124,7 +124,16 @@ fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
         .map_err(|e| format!("Engine finished, but sort_plan.json could not be read: {e}"))?;
     let plan: Value = serde_json::from_str(&plan_text)
         .map_err(|e| format!("sort_plan.json is invalid JSON: {e}"))?;
-    let plan = persist_merged_library(&app, plan)?;
+    let mut plan = persist_merged_library(&app, plan)?;
+    if let Some(destination) = backup_destination {
+        if let Some(object) = plan.as_object_mut() {
+            let settings = object.entry("_settings").or_insert_with(|| serde_json::json!({}));
+            if !settings.is_object() { *settings = serde_json::json!({}); }
+            settings["backup_destination"] = Value::String(destination);
+        }
+        let library_path = library_file(&app)?;
+        write_library(&library_path, &plan)?;
+    }
 
     // Explicitly allow only the photo files returned by this analysis through
     // Tauri's asset protocol. This avoids granting blanket filesystem access.
@@ -146,7 +155,7 @@ fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
 
 #[tauri::command]
 async fn analyze_photos(app: AppHandle, folder_path: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_analysis(app, folder_path))
+    tauri::async_runtime::spawn_blocking(move || run_analysis(app, folder_path, None))
         .await
         .map_err(|e| format!("Analysis task failed: {e}"))?
 }
@@ -434,6 +443,13 @@ fn load_library(app: AppHandle) -> Result<Option<Value>, String> {
 #[tauri::command]
 fn save_library(app: AppHandle, mut plan: Value) -> Result<Value, String> {
     let path = library_file(&app)?;
+    let count = path_list(&plan).len();
+    if let Some(object) = plan.as_object_mut() {
+        let meta = object.entry("_library").or_insert_with(|| serde_json::json!({}));
+        if !meta.is_object() { *meta = serde_json::json!({}); }
+        meta["photo_count"] = Value::from(count);
+        meta["updated_at"] = Value::String(chrono_placeholder_now());
+    }
     if let Some(object) = plan.as_object_mut() {
         object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
     }
@@ -493,7 +509,7 @@ fn run_folder_copy(app: &AppHandle, source: &str, destination: &str) -> Result<(
 async fn import_and_analyze(app: AppHandle, source_folder: String, destination_folder: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         run_folder_copy(&app, &source_folder, &destination_folder)?;
-        run_analysis(app, destination_folder)
+        run_analysis(app, destination_folder.clone(), Some(destination_folder))
     }).await.map_err(|e| format!("Import task failed: {e}"))?
 }
 
