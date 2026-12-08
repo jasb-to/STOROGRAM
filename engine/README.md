@@ -49,3 +49,19 @@ This is an initial analysis engine, not yet a complete production photo library 
 Face detection / People grouping is intentionally not enabled in this phase: the requested output schema has no people bucket, and face recognition introduces additional native dependencies, model downloads and privacy/consent considerations. Add it as a separately testable stage once the People data model and on-device model packaging are specified.
 
 For a strict offline release, bundle Python and all dependencies/models locally, avoid runtime downloads, and replace the demo's remote Unsplash/font assets in the frontend.
+
+
+## Confirmed file actions (Phase 5)
+
+The analysis step remains read-only. File actions are a separate, explicit operation and require the exact generated sort plan:
+
+```bash
+python engine.py --action move_years --plan /path/to/sort_plan.json --destination /path/to/output-folder
+python engine.py --action trash_duplicates --plan /path/to/sort_plan.json
+```
+
+- `move_years` moves only files listed in `buckets.years` into matching year folders beneath the selected destination.
+- `trash_duplicates` sends only files listed in `buckets.duplicates` to the OS Trash/Recycle Bin using `send2trash`; it does not permanently delete files.
+- The plan records its source folder. The executor rejects paths outside that scanned folder and rejects destinations that overlap the source folder.
+- Existing destination filenames are preserved; collisions receive numbered suffixes. Missing files are skipped, symbolic links are rejected, and per-file failures are reported.
+- Action progress and a final JSON summary are written to stdout. Install all dependencies, including `send2trash`, with `pip install -r engine/requirements.txt`.
