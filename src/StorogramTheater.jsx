@@ -127,12 +127,17 @@ export default function StorogramTheater() {
       setSortedIds((current) => {
         if (current.length >= pendingPhotos.length) return current;
         const batch = pendingPhotos.slice(current.length, current.length + BATCH_SIZE);
-        setActiveBucket(batch[batch.length - 1]?.bucket ?? null);
         return current.concat(batch.map((photo) => photo.id));
       });
     }, reducedMotion ? 0 : BATCH_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [phase, pendingPhotos, reducedMotion, runKey]);
+
+  useEffect(() => {
+    if (phase !== "sorting" || !sortedIds.length) return;
+    const latestPhoto = pendingPhotos[sortedIds.length - 1];
+    setActiveBucket(latestPhoto?.bucket ?? null);
+  }, [phase, sortedIds, pendingPhotos]);
 
   useEffect(() => {
     if (phase !== "sorting" || sortedIds.length !== pendingPhotos.length || !pendingPhotos.length) return undefined;
