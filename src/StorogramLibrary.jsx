@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles } from "lucide-react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
 
 const spring = { type: "spring", stiffness: 260, damping: 28 };
 
@@ -60,25 +63,67 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
   );
 }
 
-function ConfirmModal({ config, onClose }) {
+function ConfirmModal({ config, onClose, onConfirm, busy }) {
   if (!config) return null;
   return (
     <AnimatePresence>
       <motion.div key="library-modal" className="fixed inset-0 z-50 flex items-center justify-center bg-[#252B32]/35 p-4 backdrop-blur-sm"
-        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
         <motion.div role="dialog" aria-modal="true" aria-labelledby="library-modal-title" initial={{ opacity: 0, y: 18, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .97 }} transition={spring}
           className="w-full max-w-md rounded-[30px] border border-white bg-[#FFFEFC] p-7 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FFF2E8] text-[#C18A58]"><AlertTriangle size={25} /></div>
           <h2 id="library-modal-title" className="mt-4 text-xl font-black text-[#343943]">{config.title}</h2>
           <p className="mt-2 text-sm font-semibold leading-6 text-[#9299A1]">{config.message}</p>
-          <p className="mt-3 rounded-2xl bg-[#F5F6F3] px-4 py-3 text-xs font-bold leading-5 text-[#788174]">This is a preview only. Your original photos have not been changed.</p>
-          <button type="button" onClick={onClose} className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-2xl bg-[#78A875] px-5 py-3 text-sm font-extrabold text-white shadow-[0_8px_18px_rgba(95,145,91,.2)] transition hover:bg-[#679765]">Got it</button>
+          <p className="mt-3 rounded-2xl bg-[#F5F6F3] px-4 py-3 text-xs font-bold leading-5 text-[#788174]">{config.action === "trash_duplicates" ? "The identified duplicate copies will be moved to your operating system Trash/Recycle Bin. The retained copies will stay where they are." : "Photos listed in every year bucket will be moved into matching year folders inside the destination you choose. Existing files will never be overwritten."}</p>
+          {config.error && <p className="mt-3 text-xs font-bold text-[#B56E61]">{config.error}</p>}
+          <div className="mt-6 flex gap-2">
+            <button type="button" disabled={busy} onClick={onClose} className="min-h-12 flex-1 rounded-2xl border border-[#E8EAE6] bg-white px-4 py-3 text-sm font-extrabold text-[#858D95] disabled:opacity-50">Cancel</button>
+            <button type="button" disabled={busy} onClick={onConfirm} className="min-h-12 flex-1 rounded-2xl bg-[#78A875] px-4 py-3 text-sm font-extrabold text-white shadow-[0_8px_18px_rgba(95,145,91,.2)] transition hover:bg-[#679765] disabled:opacity-50">{busy ? "Working…" : "Confirm & continue"}</button>
+          </div>
         </motion.div>
       </motion.div>
     </AnimatePresence>
   );
 }
 
+function ActionProgress({ progress }) {
+  if (!progress) return null;
+  const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
+  const total = Number(progress.total) || 0;
+  const processed = Number(progress.processed) || 0;
+  const verb = progress.stage === "move_years" ? "Moving" : "Sending duplicates to Trash";
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#252B32]/35 p-4 backdrop-blur-sm">
+    <div className="w-full max-w-md rounded-[30px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
+      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F0F7EC] text-[#78A875]"><Folder size={26} /></div>
+      <h2 className="mt-4 text-xl font-black text-[#343943]">{verb} your photos…</h2>
+      <p className="mt-2 text-sm font-semibold text-[#9299A1]">{processed.toLocaleString()} of {total.toLocaleString()} photos processed</p>
+      <div className="mt-5 h-3 overflow-hidden rounded-full bg-[#E8EAE9] p-[2px]"><div className="h-full rounded-full bg-[#78A875] transition-all duration-200" style={{ width: percent + "%" }} /></div>
+      <p className="mt-2 text-right text-xs font-extrabold tabular-nums text-[#78A875]">{percent.toFixed(0)}%</p>
+      <p className="mt-4 text-[11px] font-semibold leading-5 text-[#9AA1A9]">Please keep STOROGRAM open until this finishes.</p>
+    </div>
+  </div>;
+}
+
+function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
+  if (!result) return null;
+  const moved = Number(result.moved) || 0;
+  const trashed = Number(result.trashed) || 0;
+  const failed = Number(result.failed) || 0;
+  const isMove = result.action_type === "move_years";
+  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#252B32]/40 p-4 backdrop-blur-sm">
+    <motion.div initial={{ opacity: 0, y: 18, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="w-full max-w-lg rounded-[32px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
+      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[24px] bg-[#F0F7EC] text-[#78A875]"><ShieldCheck size={34} /></div>
+      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
+      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
+      {(Number(result.skipped) > 0 || failed > 0) && <p className="mt-3 rounded-2xl bg-[#FFF6ED] px-4 py-3 text-xs font-bold leading-5 text-[#A47D57]">{Number(result.skipped) || 0} skipped · {failed} failed. {failed ? "Some files could not be processed; check the application log." : "Files that were already missing were skipped."}</p>}
+      {openingError && <p className="mt-3 text-xs font-bold text-[#B56E61]">{openingError}</p>}
+      <div className="mt-7 flex flex-col gap-2">
+        {isMove && result.destination && <button type="button" onClick={onOpenFolder} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-5 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-[#679765]"><Folder size={17} /> Open Folder in Finder / Explorer</button>}
+        <button type="button" onClick={onClose} className="min-h-12 rounded-2xl border border-[#E8EAE6] bg-white px-5 py-3 text-sm font-extrabold text-[#858D95]">Back to Library</button>
+      </div>
+    </motion.div>
+  </div>;
+}
 export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   const reducedMotion = useReducedMotion();
   const libraryPhotos = useMemo(() => buildLibraryPhotos(photos, plan), [photos, plan]);
@@ -87,6 +132,32 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [reviewIds, setReviewIds] = useState([]);
   const [modal, setModal] = useState(null);
+  const [actionProgress, setActionProgress] = useState(null);
+  const [actionResult, setActionResult] = useState(null);
+  const [openingError, setOpeningError] = useState("");
+
+
+  useEffect(() => {
+    let unlistenProgress, unlistenComplete, unlistenError, mounted = true;
+    (async () => {
+      unlistenProgress = await listen("progress_update", (event) => {
+        const payload = event.payload ?? {};
+        if (mounted && (payload.stage === "move_years" || payload.stage === "trash_duplicates")) setActionProgress(payload);
+      });
+      unlistenComplete = await listen("action_complete", (event) => {
+        if (!mounted) return;
+        setActionProgress(null);
+        setModal(null);
+        setActionResult(event.payload ?? {});
+      });
+      unlistenError = await listen("action_error", (event) => {
+        if (!mounted) return;
+        setActionProgress(null);
+        setModal((current) => current ? { ...current, error: event.payload?.message ?? "The file action could not be completed." } : current);
+      });
+    })().catch((error) => { if (mounted) console.error("Could not subscribe to file action events", error); });
+    return () => { mounted = false; unlistenProgress?.(); unlistenComplete?.(); unlistenError?.(); };
+  }, []);
 
   const sidebarItems = useMemo(() => [
     { id: "all", label: "All Sorted Photos", Icon: Images },
@@ -115,12 +186,48 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
 
   const requestAction = () => {
     if (category === "extras") {
-      setModal({ title: "Ready to review duplicates?", message: "STOROGRAM found " + duplicateCount.toLocaleString() + " duplicates or similar photos" + (screenshotCount ? " and " + screenshotCount.toLocaleString() + " screenshots" : "") + ". The safe deletion workflow is coming in the next phase." });
+      setModal({ action: "trash_duplicates", title: "Move duplicate copies to Trash?", message: "STOROGRAM will send " + duplicateCount.toLocaleString() + " duplicate copies from the reviewed sort plan to your operating system Trash/Recycle Bin. The retained copies and screenshots will not be touched." });
     } else if (category.startsWith("year:")) {
-      setModal({ title: "Organise photos into year folders?", message: "The next phase will let you review and confirm moving " + visiblePhotos.length.toLocaleString() + " photos into a " + category.slice(5) + " folder. No files will be moved now." });
+      const count = Object.values(plan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0);
+      setModal({ action: "move_years", title: "Create your year folders?", message: "STOROGRAM will move " + count.toLocaleString() + " photos from the reviewed sort plan into " + years.length + " year folders. Choose an existing destination folder when you confirm." });
     } else if (selectedCount) {
-      setModal({ title: "Selection saved for review", message: selectedCount.toLocaleString() + " photos are selected. File actions will be added in a later phase." });
+      setModal({ title: "Selection saved for review", message: selectedCount.toLocaleString() + " photos are selected. File actions are available from the year and duplicates categories." });
     }
+  };
+
+  const confirmAction = async () => {
+    if (!modal?.action || !plan?._plan_path) {
+      setModal((current) => current ? { ...current, error: "The original sort_plan.json path is missing. Please run the scan again." } : current);
+      return;
+    }
+    let destination = "";
+    if (modal.action === "move_years") {
+      try {
+        const selected = await openDialog({ directory: true, multiple: false, title: "Choose where to create your year folders" });
+        if (!selected || Array.isArray(selected)) return;
+        destination = selected;
+      } catch (error) {
+        setModal((current) => current ? { ...current, error: "Could not open the destination picker: " + String(error) } : current);
+        return;
+      }
+    }
+    const total = modal.action === "move_years"
+      ? Object.values(plan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0)
+      : duplicateCount;
+    setActionProgress({ stage: modal.action, processed: 0, total, percent: 0 });
+    try {
+      await invoke("execute_file_actions", { actionType: modal.action, planPath: plan._plan_path, destination });
+    } catch (error) {
+      setActionProgress(null);
+      setModal((current) => current ? { ...current, error: String(error) } : current);
+    }
+  };
+
+  const openDestination = async () => {
+    if (!actionResult?.destination) return;
+    setOpeningError("");
+    try { await openPath(actionResult.destination); }
+    catch (error) { setOpeningError("Could not open the destination folder: " + String(error)); }
   };
 
   const actionLabel = category === "extras" ? "Delete Duplicates Safely" : category.startsWith("year:") ? "Move Photos to Year Folders" : selectedCount ? "Review " + selectedCount.toLocaleString() + " Selected Photos" : "Select photos to review";
@@ -170,7 +277,9 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
           </div>
         </section>
       </div>
-      <ConfirmModal config={modal} onClose={() => setModal(null)} />
+      <ConfirmModal config={modal} onClose={() => setModal(null)} onConfirm={confirmAction} busy={!!actionProgress} />
+      <ActionProgress progress={actionProgress} />
+      <ActionSuccess result={actionResult} onClose={() => setActionResult(null)} onOpenFolder={openDestination} openingError={openingError} />
     </main>
   );
 }
