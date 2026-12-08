@@ -162,17 +162,17 @@ async fn analyze_photos(app: AppHandle, folder_path: String) -> Result<Value, St
 fn run_file_actions(
     app: AppHandle,
     action_type: String,
-    plan_path: String,
     destination: String,
 ) -> Result<Value, String> {
     if action_type != "move_years" && action_type != "trash_duplicates" {
         return Err("Unsupported file action.".into());
     }
 
-    let plan = PathBuf::from(plan_path.trim()).canonicalize()
-        .map_err(|e| format!("Could not open the reviewed sort plan: {e}"))?;
+    // Always execute against the authoritative persistent library in AppData.
+    // Do not depend on a cached sort_plan.json path passed from the UI.
+    let plan = library_file(&app)?;
     if !plan.is_file() {
-        return Err("The reviewed sort plan is not a file.".into());
+        return Err("Your saved photo library could not be found. Please rescan the library before trying this action.".into());
     }
 
     let destination_path = if action_type == "move_years" {
@@ -280,10 +280,9 @@ fn run_file_actions(
 async fn execute_file_actions(
     app: AppHandle,
     action_type: String,
-    plan_path: String,
     destination: String,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, plan_path, destination))
+    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, destination))
         .await
         .map_err(|e| format!("File action task failed: {e}"))?
 }
