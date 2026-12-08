@@ -93,27 +93,27 @@ class BKTree:
     def _distance(left: object, right: object) -> int:
         return int(left - right)
 
-    def add(self, value: object, item: Photo) -> None:
+    def add(self, value: object, index: int) -> None:
         if self.root is None:
-            self.root = [value, [item], {}]
+            self.root = [value, [index], {}]
             return
 
         node = self.root
         while True:
             distance = self._distance(value, node[0])
             if distance == 0:
-                node[1].append(item)
+                node[1].append(index)
                 return
             child = node[2].get(distance)
             if child is None:
-                node[2][distance] = [value, [item], {}]
+                node[2][distance] = [value, [index], {}]
                 return
             node = child
 
-    def search(self, value: object, radius: int) -> List[Photo]:
+    def search(self, value: object, radius: int) -> List[int]:
         if self.root is None:
             return []
-        matches: List[Photo] = []
+        matches: List[int] = []
         pending = [self.root]
         while pending:
             node = pending.pop()
@@ -302,10 +302,9 @@ def find_duplicate_groups(photos: Sequence[Photo], distance: int) -> List[List[P
 
     tree = BKTree()
     for index, photo in enumerate(photos):
-        for candidate in tree.search(photo.phash, distance):
-            candidate_index = photos.index(candidate)
+        for candidate_index in tree.search(photo.phash, distance):
             union(index, candidate_index)
-        tree.add(photo.phash, photo)
+        tree.add(photo.phash, index)
 
     components: Dict[int, List[Photo]] = defaultdict(list)
     for index, photo in enumerate(photos):
