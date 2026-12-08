@@ -96,7 +96,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
           if (!mounted) return;
           const data = event.payload ?? {};
           if (data.type === "progress" || data.type === "start") {
-            setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0, stage: data.stage ?? old.stage }));
+            setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0, stage: data.stage ?? (data.type === "start" ? "analysing" : old.stage) }));
           }
         });
         unlistenComplete = await listen("analysis_complete", (event) => {
