@@ -66,7 +66,7 @@ function Tray({ definition, items, active, reducedMotion }) {
   );
 }
 
-export default function StorogramTheater() {
+export default function StorogramTheater({ mode = "import", initialFolder = "", defaultBackupDestination = "", onBack }) {
   const reducedMotion = useReducedMotion();
   const [pendingPhotos, setPendingPhotos] = useState([]);
   const [sortedIds, setSortedIds] = useState([]);
@@ -96,13 +96,14 @@ export default function StorogramTheater() {
           if (!mounted) return;
           const data = event.payload ?? {};
           if (data.type === "progress" || data.type === "start") {
-            setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0 }));
+            setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0, stage: data.stage ?? old.stage }));
           }
         });
         unlistenComplete = await listen("analysis_complete", (event) => {
           if (!mounted) return;
           const plan = event.payload ?? {};
           setAnalysisPlan(plan);
+          window.dispatchEvent(new CustomEvent("storogram:library-updated", { detail: { plan } }));
           const photos = makePhotoList(plan);
           setPendingPhotos(photos);
           setSortedIds([]);
@@ -149,16 +150,33 @@ export default function StorogramTheater() {
 
   const selectFolder = useCallback(async () => {
     setError("");
-    let selected;
-    try { selected = await openDialog({ directory: true, multiple: false, title: "Choose your photo folder" }); }
-    catch { setError("The folder picker could not be opened. Run STOROGRAM as the Tauri desktop app."); setPhase("error"); return; }
-    if (!selected || Array.isArray(selected)) return;
-    setFolderName(selected.split(/[\\/]/).filter(Boolean).pop() || selected);
+    let source = initialFolder;
+    let destination = defaultBackupDestination;
+    try {
+      if (mode !== "rescan" || !source) {
+        source = await openDialog({ directory: true, multiple: false, title: "Choose the folder containing your photos" });
+        if (!source || Array.isArray(source)) return;
+      }
+      if (mode !== "rescan") {
+        if (!destination) {
+          destination = await openDialog({ directory: true, multiple: false, title: "Choose where STOROGRAM should back up your photos" });
+          if (!destination || Array.isArray(destination)) return;
+        }
+      }
+    } catch (error) {
+      setError("The folder picker could not be opened: " + String(error));
+      setPhase("error");
+      return;
+    }
+    const labelPath = mode === "rescan" ? source : destination;
+    setFolderName(labelPath.split(/[\\/]/).filter(Boolean).pop() || labelPath);
     setPendingPhotos([]); setSortedIds([]); setPlanSummary(null); setAnalysisPlan(null);
     setScan({ processed: 0, total: 0, percent: 0 }); setPhase("scanning");
-    try { await invoke("analyze_photos", { folderPath: selected }); }
-    catch (invokeError) { setError(String(invokeError)); setPhase("error"); }
-  }, []);
+    try {
+      if (mode === "rescan") await invoke("analyze_photos", { folderPath: source });
+      else await invoke("import_and_analyze", { sourceFolder: source, destinationFolder: destination });
+    } catch (invokeError) { setError(String(invokeError)); setPhase("error"); }
+  }, [mode, initialFolder, defaultBackupDestination]);
 
   function restartAnimation() {
     setSortedIds([]); setActiveBucket(null); setPhase(pendingPhotos.length ? "sorting" : "idle");
@@ -170,17 +188,17 @@ export default function StorogramTheater() {
       <div className="mx-auto flex min-h-[calc(100vh-52px)] w-full max-w-[1440px] flex-col">
         <header className="flex flex-col gap-5 border-b border-[#E8E9EC] pb-6 sm:flex-row sm:items-center sm:justify-between sm:pb-7">
           <div className="flex items-center gap-3"><div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-soft"><Images size={24} /><Sparkles className="absolute -right-1 -top-1 text-[#E9B94F]" size={15} fill="#E9B94F" /></div><div><div className="text-lg font-black tracking-[-.7px]">STOROGRAM</div><div className="text-[10px] font-extrabold tracking-[1.7px] text-[#A2A6AE]">YOUR MEMORIES, BEAUTIFULLY SORTED</div></div></div>
-          <div className="flex items-center gap-2 self-start rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870] sm:self-auto"><ShieldCheck size={15} /> PHOTOS STAY ON YOUR DEVICE</div>
+          <div className="flex items-center gap-2 self-start sm:self-auto">{onBack && <button type="button" onClick={onBack} className="rounded-xl border border-white bg-white px-3 py-2 text-xs font-extrabold text-[#858D95] shadow-sm">Back to Home</button>}<div className="flex items-center gap-2 rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870]"><ShieldCheck size={15} /> PHOTOS STAY ON YOUR DEVICE</div></div>
         </header>
 
         <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col pt-8 sm:pt-10">
           <div className="mb-7 text-center">
             <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]" />{phase === "idle" ? "A LOVELY LITTLE HOME FOR YOUR PHOTOS" : phase === "scanning" ? "LOOKING THROUGH YOUR PHOTO FOLDER" : phase === "sorting" ? "A LITTLE MAGIC IS HAPPENING" : phase === "error" ? "LET'S TRY THAT AGAIN" : "ALL TIDIED UP"}</div>
             <h1 className="text-3xl font-black tracking-[-1.4px] text-[#30343C] sm:text-4xl md:text-[42px]">{phase === "idle" ? "Your memories, beautifully sorted." : phase === "scanning" ? "Getting to know your photos…" : phase === "sorting" ? "Finding every photo a home…" : phase === "error" ? "We hit a little snag." : "Your memories are organized."}</h1>
-            <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{phase === "idle" ? "Choose a folder and let STOROGRAM do the tidying." : phase === "scanning" ? "Scanning " + scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos" + (folderName ? " in " + folderName : "") + "…" : phase === "sorting" ? "Watch your own photos find their perfect place." : phase === "error" ? error : "Your originals have not been moved, renamed or deleted."}</p>
+            <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{phase === "idle" ? "{mode === "rescan" ? "Refresh the photos already in your backup folder." : "Choose your photo folder and a safe place for its backup."}" : phase === "scanning" ? "Scanning " + scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos" + (folderName ? " in " + folderName : "") + "…" : phase === "sorting" ? "Watch your own photos find their perfect place." : phase === "error" ? error : "Your originals have not been moved, renamed or deleted."}</p>
           </div>
 
-          {phase === "idle" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[32px] border border-white bg-white/85 px-6 py-9 text-center shadow-soft sm:px-10"><div className="mb-4 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /></div><h2 className="text-xl font-black text-[#3D424A]">Ready for a little photo magic?</h2><p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">Choose a folder on your computer. STOROGRAM will scan it privately and show you a visual sorting preview.</p><button type="button" onClick={selectFolder} className="mt-7 inline-flex min-h-16 w-full max-w-sm items-center justify-center gap-3 rounded-2xl bg-[#78A875] px-7 py-4 text-base font-extrabold text-white shadow-[0_12px_24px_rgba(95,145,91,.25)] transition hover:-translate-y-0.5 hover:bg-[#679765] focus:outline-none focus:ring-4 focus:ring-[#78A875]/20"><FolderOpen size={22} /> Select Photo Folder <ChevronRight size={19} /></button><p className="mt-4 text-[10px] font-bold text-[#A7ABB2]">Nothing is uploaded. Nothing is changed.</p></div>}
+          {phase === "idle" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[32px] border border-white bg-white/85 px-6 py-9 text-center shadow-soft sm:px-10"><div className="mb-4 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /></div><h2 className="text-xl font-black text-[#3D424A]">{mode === "rescan" ? "Ready to refresh your library?" : "Ready for a little photo magic?"}</h2><p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">{mode === "rescan" ? "STOROGRAM will rescan your saved backup folder and update your library." : "Choose a source folder and a backup destination. STOROGRAM copies your photos first, then analyses the backup. Your source files remain untouched."}</p><button type="button" onClick={selectFolder} className="mt-7 inline-flex min-h-16 w-full max-w-sm items-center justify-center gap-3 rounded-2xl bg-[#78A875] px-7 py-4 text-base font-extrabold text-white shadow-[0_12px_24px_rgba(95,145,91,.25)] transition hover:-translate-y-0.5 hover:bg-[#679765] focus:outline-none focus:ring-4 focus:ring-[#78A875]/20"><FolderOpen size={22} /> {mode === "rescan" ? "Rescan Current Library" : "Import & Back Up Photos"} <ChevronRight size={19} /></button><p className="mt-4 text-[10px] font-bold text-[#A7ABB2]">Your source photos are never moved, renamed or deleted.</p></div>}
 
           {phase === "error" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[28px] border border-[#F0DEDA] bg-white px-6 py-7 text-center shadow-soft"><AlertCircle size={30} className="text-[#C77D6D]" /><p className="mt-3 max-w-md text-sm font-semibold leading-6 text-[#8D7773]">{error}</p><button type="button" onClick={selectFolder} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-[#679765]"><FolderOpen size={17} /> Choose a folder</button></div>}
 
