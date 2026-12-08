@@ -635,14 +635,16 @@ def copy_source_folder(source_value: str, destination_value: str, progress_every
                 if current.is_symlink():
                     raise ValueError("A destination subfolder is a symbolic link.")
             target_dir.mkdir(parents=True, exist_ok=True)
-            target = target_dir / src.name
-            if target.exists():
-                if target.is_file() and not target.is_symlink() and sha256_file(src) == sha256_file(target):
+            base_target = target_dir / src.name
+            source_hash = sha256_file(src)
+            target = base_target
+            suffix_index = 1
+            while target.exists():
+                if target.is_file() and not target.is_symlink() and sha256_file(target) == source_hash:
                     skipped += 1
-                else:
-                    target = collision_safe_path(target_dir, src)
-                    shutil.copy2(src, target)
-                    copied += 1
+                    break
+                target = target_dir / f"{src.stem}_{suffix_index}{src.suffix}"
+                suffix_index += 1
             else:
                 shutil.copy2(src, target)
                 copied += 1
