@@ -34,7 +34,7 @@ function buildLibraryPhotos(photos = [], plan = {}) {
   return Array.from(byPath.values()).map((photo, index) => ({ ...photo, src: photo.src || convertFileSrc(photo.path), order: index }));
 }
 
-function PhotoTile({ photo, selected, onToggle, onMarkReview, reducedMotion }) {
+function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, reducedMotion }) {
   const [loaded, setLoaded] = useState(false);
   return (
     <motion.article layout initial={reducedMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: .94 }} transition={reducedMotion ? { duration: 0 } : spring}
@@ -48,8 +48,8 @@ function PhotoTile({ photo, selected, onToggle, onMarkReview, reducedMotion }) {
             className={"flex h-8 w-8 items-center justify-center rounded-xl border shadow-sm backdrop-blur " + (selected ? "border-[#78A875] bg-[#78A875] text-white" : "border-white/90 bg-white/90 text-[#6F9870]")}>
             {selected ? <Check size={17} /> : <Square size={17} />}
           </button>
-          <button type="button" aria-label="Mark photo for later review" title="Mark for review" onClick={() => onMarkReview(photo.id)}
-            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/90 bg-white/90 text-[#A47770] shadow-sm backdrop-blur hover:bg-[#FFF2EF]"><Trash2 size={15} /></button>
+          <button type="button" aria-label={markedForReview ? "Remove review mark" : "Mark photo for later review"} title={markedForReview ? "Marked for review" : "Mark for review"} onClick={() => onMarkReview(photo.id)}
+            className={"flex h-8 w-8 items-center justify-center rounded-xl border border-white/90 shadow-sm backdrop-blur " + (markedForReview ? "bg-[#A47770] text-white" : "bg-white/90 text-[#A47770] hover:bg-[#FFF2EF]")}><Trash2 size={15} /></button>
         </div>
       </div>
       <div className="flex items-center justify-between gap-2 px-1.5 pb-1 pt-2">
@@ -85,6 +85,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   const years = useMemo(() => Object.keys(plan?.buckets?.years ?? {}).sort((a, b) => Number(b) - Number(a)), [plan]);
   const [category, setCategory] = useState("all");
   const [selectedIds, setSelectedIds] = useState([]);
+  const [reviewIds, setReviewIds] = useState([]);
   const [modal, setModal] = useState(null);
 
   const sidebarItems = useMemo(() => [
@@ -154,7 +155,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
             {visiblePhotos.length ? <motion.div layout className="columns-2 gap-3 sm:columns-3 sm:gap-4 xl:columns-4 2xl:columns-5">
-              <AnimatePresence mode="popLayout">{visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={toggleSelected} reducedMotion={reducedMotion} />)}</AnimatePresence>
+              <AnimatePresence mode="popLayout">{visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} markedForReview={reviewIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={(id) => setReviewIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} reducedMotion={reducedMotion} />)}</AnimatePresence>
             </motion.div> : <div className="flex min-h-[360px] flex-col items-center justify-center text-center"><div className="flex h-16 w-16 items-center justify-center rounded-[24px] bg-white text-[#A5B69F] shadow-sm"><Images size={28} /></div><h2 className="mt-4 text-lg font-black text-[#505761]">Nothing here just yet</h2><p className="mt-1 max-w-xs text-xs font-semibold leading-5 text-[#A0A6AE]">This category doesn't contain any photos from the current scan.</p></div>}
           </div>
 
