@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
 import { Images, Sparkles, ShieldCheck, FolderHeart, Star, Trash2, ChevronRight, RotateCcw, FolderOpen, Image as ImageIcon, LoaderCircle, AlertCircle } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -177,6 +177,14 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
       else await invoke("import_and_analyze", { sourceFolder: source, destinationFolder: destination });
     } catch (invokeError) { setError(String(invokeError)); setPhase("error"); }
   }, [mode, initialFolder, defaultBackupDestination]);
+
+  const autoRescanStarted = useRef(false);
+  useEffect(() => {
+    if (mode === "rescan" && initialFolder && !autoRescanStarted.current) {
+      autoRescanStarted.current = true;
+      selectFolder();
+    }
+  }, [mode, initialFolder, selectFolder]);
 
   function restartAnimation() {
     setSortedIds([]); setActiveBucket(null); setPhase(pendingPhotos.length ? "sorting" : "idle");
