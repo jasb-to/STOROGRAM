@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
+    sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -134,8 +135,12 @@ fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
         }
     }
 
-    emit_json(&app, "analysis_complete", plan.clone());
-    Ok(plan)
+    let mut frontend_plan = plan.clone();
+    if let Some(object) = frontend_plan.as_object_mut() {
+        object.insert("_plan_path".into(), Value::String(output_path.to_string_lossy().to_string()));
+    }
+    emit_json(&app, "analysis_complete", frontend_plan.clone());
+    Ok(frontend_plan)
 }
 
 #[tauri::command]
@@ -145,10 +150,128 @@ async fn analyze_photos(app: AppHandle, folder_path: String) -> Result<Value, St
         .map_err(|e| format!("Analysis task failed: {e}"))?
 }
 
+
+fn run_file_actions(
+    app: AppHandle,
+    action_type: String,
+    plan_path: String,
+    destination: String,
+) -> Result<Value, String> {
+    if action_type != "move_years" && action_type != "trash_duplicates" {
+        return Err("Unsupported file action.".into());
+    }
+
+    let plan = PathBuf::from(plan_path.trim()).canonicalize()
+        .map_err(|e| format!("Could not open the reviewed sort plan: {e}"))?;
+    if !plan.is_file() {
+        return Err("The reviewed sort plan is not a file.".into());
+    }
+
+    let destination_path = if action_type == "move_years" {
+        let path = PathBuf::from(destination.trim()).canonicalize()
+            .map_err(|e| format!("Could not open the selected destination folder: {e}"))?;
+        if !path.is_dir() {
+            return Err("The selected destination is not a folder.".into());
+        }
+        path
+    } else {
+        PathBuf::new()
+    };
+
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("Could not resolve the project root")?;
+    let engine = project_root.join("engine").join("engine.py");
+    if !engine.is_file() {
+        return Err(format!("Python engine not found at {}", engine.display()));
+    }
+    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| {
+        if cfg!(windows) { "python".into() } else { "python3".into() }
+    });
+
+    let mut command = Command::new(&python);
+    command.arg(&engine)
+        .arg("--action").arg(&action_type)
+        .arg("--plan").arg(&plan)
+        .arg("--progress-every").arg("10");
+    if action_type == "move_years" {
+        command.arg("--destination").arg(&destination_path);
+    }
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start Python ({python}): {e}. Install Python and engine/requirements.txt."))?;
+
+    let stdout = child.stdout.take().ok_or("Could not read Python stdout")?;
+    let stderr = child.stderr.take().ok_or("Could not read Python stderr")?;
+    let final_event: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+    let final_event_reader = Arc::clone(&final_event);
+    let app_for_stdout = app.clone();
+    let stdout_reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().flatten() {
+            match serde_json::from_str::<Value>(&line) {
+                Ok(payload) => {
+                    if payload.get("type").and_then(Value::as_str) == Some("complete") {
+                        if let Ok(mut slot) = final_event_reader.lock() {
+                            *slot = Some(payload.clone());
+                        }
+                    }
+                    emit_json(&app_for_stdout, "progress_update", payload);
+                }
+                Err(_) => eprintln!("[STOROGRAM action stdout] {line}"),
+            }
+        }
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut diagnostics = String::new();
+        for line in BufReader::new(stderr).lines().flatten() {
+            eprintln!("[STOROGRAM action] {line}");
+            if diagnostics.len() < 8_000 {
+                diagnostics.push_str(&line);
+                diagnostics.push('\n');
+            }
+        }
+        diagnostics
+    });
+
+    let status = child.wait().map_err(|e| format!("Could not wait for Python action: {e}"))?;
+    let _ = stdout_reader.join();
+    let diagnostics = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let message = if diagnostics.trim().is_empty() {
+            format!("File action failed (exit code {}).", status.code().unwrap_or(-1))
+        } else {
+            diagnostics
+        };
+        emit_json(&app, "action_error", serde_json::json!({ "message": message }));
+        return Err(message);
+    }
+
+    let mut summary = final_event.lock().map_err(|_| "Could not read action result")?
+        .clone().unwrap_or_else(|| serde_json::json!({}));
+    if let Some(object) = summary.as_object_mut() {
+        object.insert("action_type".into(), Value::String(action_type));
+        object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
+    }
+    emit_json(&app, "action_complete", summary.clone());
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn execute_file_actions(
+    app: AppHandle,
+    action_type: String,
+    plan_path: String,
+    destination: String,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, plan_path, destination))
+        .await
+        .map_err(|e| format!("File action task failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![analyze_photos])
+        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions])
         .run(tauri::generate_context!())
         .expect("error while running STOROGRAM");
 }
