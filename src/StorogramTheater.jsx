@@ -1,47 +1,47 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "framer-motion";
-import { Images, Sparkles, ShieldCheck, FolderHeart, Users, Star, Trash2, ChevronRight, RotateCcw } from "lucide-react";
+import { Images, Sparkles, ShieldCheck, FolderHeart, Star, Trash2, ChevronRight, RotateCcw, FolderOpen, Image as ImageIcon, LoaderCircle, AlertCircle } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
-const TOTAL = 24;
-const sources = [
-  "photo-1470252649378-9c29740c9fa8","photo-1470770841072-f978cf4d019e","photo-1476514525535-07fb3b4ae5f1",
-  "photo-1500530855697-b586d89ba3ee","photo-1511988617509-a57c8a288659","photo-1507525428034-b723cf961d3e",
-  "photo-1464822759023-fed622ff2c3b","photo-1478720568477-152d9b164e26","photo-1490750967868-88aa4486c946",
-  "photo-1500534623283-312aade485b7","photo-1518837695005-2083093ee35b","photo-1493246507139-91e8fad9978e",
-  "photo-1472214103451-9374bd1c798e","photo-1501785888041-af3ef285b470","photo-1517841905240-472988babdf9",
-  "photo-1511895426328-dc8714191300","photo-1519681393784-d120267933ba","photo-1490730141103-6cac27aaab94",
-  "photo-1500530855697-b586d89ba3ee","photo-1518837695005-2083093ee35b","photo-1470770841072-f978cf4d019e",
-  "photo-1470252649378-9c29740c9fa8","photo-1507525428034-b723cf961d3e","photo-1464822759023-fed622ff2c3b"
-];
-const destinations = ["year","people","best","year","cleanup","people","year","best","year","cleanup","people","year","best","year","people","cleanup","year","best","people","year","cleanup","best","year","people"];
-const photos = sources.map((source, i) => ({
-  id: i + 1,
-  bucket: destinations[i],
-  src: "https://images.unsplash.com/" + source + "?auto=format&fit=crop&w=420&q=78",
-  tilt: ((i * 17) % 13) - 6,
-  left: 6 + ((i * 29) % 84),
-  top: 10 + ((i * 19) % 70)
-}));
 const definitions = [
-  { id: "year", title: "2024", subtitle: "Your year in moments", Icon: FolderHeart, tone: "blue" },
-  { id: "people", title: "People Found", subtitle: "Faces & familiar smiles", Icon: Users, tone: "green" },
-  { id: "best", title: "Best Shots", subtitle: "The ones to treasure", Icon: Star, tone: "yellow" },
-  { id: "cleanup", title: "Screenshots & Dupes", subtitle: "Neatly tucked away", Icon: Trash2, tone: "grey" }
+  { id: "year", title: "Your Photo Years", subtitle: "Memories by capture date", Icon: FolderHeart, tone: "blue" },
+  { id: "best", title: "Best Shots", subtitle: "Standout burst moments", Icon: Star, tone: "yellow" },
+  { id: "screenshots", title: "Screenshots", subtitle: "Screen captures found", Icon: ImageIcon, tone: "green" },
+  { id: "duplicates", title: "Duplicates", subtitle: "Similar photos to review", Icon: Trash2, tone: "grey" }
 ];
 const spring = { type: "spring", stiffness: 100, damping: 17, mass: 0.85 };
+const BATCH_SIZE = 8;
+const BATCH_INTERVAL_MS = 80;
+const priority = { year: 1, best: 2, screenshots: 3, duplicates: 4 };
+
+function makePhotoList(plan) {
+  const buckets = plan?.buckets ?? {};
+  const byPath = new Map();
+  const add = (paths, bucket, year = null) => {
+    (Array.isArray(paths) ? paths : []).forEach((path) => {
+      if (typeof path !== "string" || !path) return;
+      const previous = byPath.get(path);
+      if (!previous || priority[bucket] > priority[previous.bucket]) byPath.set(path, { path, bucket, year });
+    });
+  };
+  Object.entries(buckets.years ?? {}).forEach(([year, paths]) => add(paths, "year", year));
+  add(buckets.best_shots, "best");
+  add(buckets.screenshots, "screenshots");
+  add(buckets.duplicates, "duplicates");
+  return Array.from(byPath.values()).map((photo, index) => ({
+    ...photo, id: photo.path, src: convertFileSrc(photo.path),
+    tilt: ((index * 17) % 13) - 6, left: 6 + ((index * 29) % 84), top: 12 + ((index * 19) % 66)
+  }));
+}
 
 function Photo({ photo, compact = false, reducedMotion }) {
   return (
-    <motion.div
-      layoutId={"memory-" + photo.id}
-      layout
-      transition={reducedMotion ? { duration: 0 } : spring}
-      className={compact
-        ? "h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 border-white shadow-md sm:h-11 sm:w-11"
-        : "absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]"}
-      style={!compact ? { left: photo.left + "%", top: photo.top + "%", rotate: photo.tilt } : undefined}
-    >
-      <img src={photo.src} alt="" draggable="false" className="h-full w-full select-none object-cover" />
+    <motion.div layoutId={"memory-" + photo.id} layout transition={reducedMotion ? { duration: 0 } : spring}
+      className={compact ? "h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 border-white shadow-md sm:h-11 sm:w-11" : "absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]"}
+      style={!compact ? { left: photo.left + "%", top: photo.top + "%", rotate: photo.tilt } : undefined}>
+      <img src={photo.src} alt="" draggable="false" loading="lazy" className="h-full w-full select-none object-cover" />
     </motion.div>
   );
 }
@@ -49,32 +49,17 @@ function Photo({ photo, compact = false, reducedMotion }) {
 function Tray({ definition, items, active, reducedMotion }) {
   const Icon = definition.Icon;
   return (
-    <motion.section
-      animate={{
-        scale: active && !reducedMotion ? 1.025 : 1,
-        boxShadow: active
-          ? "0 0 0 3px rgba(255,255,255,.95), 0 0 32px rgba(126,164,126,.35), 0 14px 30px rgba(40,50,60,.08)"
-          : "0 12px 28px rgba(43,48,58,.07), inset 0 1px 0 rgba(255,255,255,.85)"
-      }}
-      transition={spring}
-      className={"tray-" + definition.tone + " min-w-0 rounded-3xl border border-white/80 p-3 sm:p-4"}
-    >
+    <motion.section animate={{ scale: active && !reducedMotion ? 1.025 : 1, boxShadow: active ? "0 0 0 3px rgba(255,255,255,.95), 0 0 32px rgba(126,164,126,.35), 0 14px 30px rgba(40,50,60,.08)" : "0 12px 28px rgba(43,48,58,.07), inset 0 1px 0 rgba(255,255,255,.85)" }}
+      transition={spring} className={"tray-" + definition.tone + " min-w-0 rounded-3xl border border-white/80 p-3 sm:p-4"}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="tray-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl sm:h-10 sm:w-10"><Icon size={19} /></div>
-          <div className="min-w-0">
-            <h3 className="truncate text-xs font-extrabold text-[#353943] sm:text-sm">{definition.title}</h3>
-            <p className="hidden truncate text-[10px] font-semibold text-[#858B95] sm:block">{definition.subtitle}</p>
-          </div>
+          <div className="min-w-0"><h3 className="truncate text-xs font-extrabold text-[#353943] sm:text-sm">{definition.title}</h3><p className="hidden truncate text-[10px] font-semibold text-[#858B95] sm:block">{definition.subtitle}</p></div>
         </div>
-        <motion.span key={items.length} initial={reducedMotion ? false : { y: -7, opacity: 0.3, scale: 0.8 }} animate={{ y: 0, opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 220, damping: 14 }} className="text-xl font-black tabular-nums text-[#424852] sm:text-2xl">
-          {items.length}
-        </motion.span>
+        <motion.span key={items.length} initial={reducedMotion ? false : { y: -7, opacity: 0.3, scale: 0.8 }} animate={{ y: 0, opacity: 1, scale: 1 }} transition={{ type: "spring", stiffness: 220, damping: 14 }} className="text-xl font-black tabular-nums text-[#424852] sm:text-2xl">{items.length.toLocaleString()}</motion.span>
       </div>
       <div className="mt-3 flex min-h-12 items-center gap-1.5 overflow-hidden rounded-2xl border border-white/65 bg-white/40 p-1.5">
-        <AnimatePresence initial={false}>
-          {items.slice(-4).map((photo) => <Photo key={photo.id} photo={photo} compact reducedMotion={reducedMotion} />)}
-        </AnimatePresence>
+        <AnimatePresence initial={false}>{items.slice(-4).map((photo) => <Photo key={photo.id} photo={photo} compact reducedMotion={reducedMotion} />)}</AnimatePresence>
         <span className="ml-1 whitespace-nowrap text-[10px] font-bold text-[#858B95]">{items.length ? "Memories collected" : "Waiting for memories…"}</span>
       </div>
     </motion.section>
@@ -83,113 +68,134 @@ function Tray({ definition, items, active, reducedMotion }) {
 
 export default function StorogramTheater() {
   const reducedMotion = useReducedMotion();
+  const [pendingPhotos, setPendingPhotos] = useState([]);
   const [sortedIds, setSortedIds] = useState([]);
   const [activeBucket, setActiveBucket] = useState(null);
-  const [finished, setFinished] = useState(false);
-  const [replay, setReplay] = useState(0);
+  const [phase, setPhase] = useState("idle");
+  const [scan, setScan] = useState({ processed: 0, total: 0, percent: 0 });
+  const [error, setError] = useState("");
+  const [folderName, setFolderName] = useState("");
+  const [planSummary, setPlanSummary] = useState(null);
+  const [runKey, setRunKey] = useState(0);
   const sorted = useMemo(() => new Set(sortedIds), [sortedIds]);
-  const unsorted = photos.filter((photo) => !sorted.has(photo.id));
-  const progress = Math.round((sortedIds.length / TOTAL) * 100);
-  const buckets = definitions.map((definition) => ({
-    ...definition,
-    items: photos.filter((photo) => photo.bucket === definition.id && sorted.has(photo.id))
-  }));
+  const unsorted = useMemo(() => pendingPhotos.filter((photo) => !sorted.has(photo.id)), [pendingPhotos, sorted]);
+  const progress = pendingPhotos.length ? Math.round(sortedIds.length / pendingPhotos.length * 100) : Math.round(scan.percent || 0);
+  const bucketItems = useMemo(() => {
+    const result = Object.fromEntries(definitions.map((item) => [item.id, []]));
+    pendingPhotos.forEach((photo) => { if (sorted.has(photo.id) && result[photo.bucket]) result[photo.bucket].push(photo); });
+    return result;
+  }, [pendingPhotos, sorted]);
+  const yearDefinition = { ...definitions[0], title: planSummary?.years ? planSummary.years + " Photo Years" : "Your Photo Years" };
 
   useEffect(() => {
-    if (finished) return undefined;
+    let unlistenProgress, unlistenComplete, unlistenError, mounted = true;
+    (async () => {
+      try {
+        unlistenProgress = await listen("progress_update", (event) => {
+          if (!mounted) return;
+          const data = event.payload ?? {};
+          if (data.type === "progress" || data.type === "start") {
+            setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0 }));
+          }
+        });
+        unlistenComplete = await listen("analysis_complete", (event) => {
+          if (!mounted) return;
+          const plan = event.payload ?? {};
+          const photos = makePhotoList(plan);
+          setPendingPhotos(photos);
+          setSortedIds([]);
+          setPlanSummary({ totalFound: plan.total_found ?? photos.length, totalProcessed: plan.total_processed ?? photos.length, failed: plan.failed_count ?? 0, years: Object.keys(plan.buckets?.years ?? {}).length });
+          setScan({ processed: plan.total_found ?? photos.length, total: plan.total_found ?? photos.length, percent: 100 });
+          setPhase(photos.length ? "sorting" : "complete");
+          setRunKey((value) => value + 1);
+        });
+        unlistenError = await listen("analysis_error", (event) => {
+          if (!mounted) return;
+          setError(event.payload?.message ?? "The photo analysis could not be completed.");
+          setPhase("error");
+        });
+      } catch {
+        if (mounted) { setError("Open STOROGRAM as its Tauri desktop app to scan a local folder."); setPhase("error"); }
+      }
+    })();
+    return () => { mounted = false; unlistenProgress?.(); unlistenComplete?.(); unlistenError?.(); };
+  }, []);
+
+  useEffect(() => {
+    if (phase !== "sorting" || !pendingPhotos.length) return undefined;
     const timer = window.setInterval(() => {
       setSortedIds((current) => {
-        if (current.length >= TOTAL) return current;
-        const next = photos[current.length];
-        setActiveBucket(next.bucket);
-        return current.concat(next.id);
+        if (current.length >= pendingPhotos.length) return current;
+        const batch = pendingPhotos.slice(current.length, current.length + BATCH_SIZE);
+        setActiveBucket(batch[batch.length - 1]?.bucket ?? null);
+        return current.concat(batch.map((photo) => photo.id));
       });
-    }, 500);
+    }, reducedMotion ? 0 : BATCH_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [finished, replay, reducedMotion]);
+  }, [phase, pendingPhotos, reducedMotion, runKey]);
 
   useEffect(() => {
-    if (sortedIds.length !== TOTAL) return undefined;
-    const timer = window.setTimeout(() => {
-      setActiveBucket(null);
-      setFinished(true);
-    }, reducedMotion ? 0 : 850);
+    if (phase !== "sorting" || sortedIds.length !== pendingPhotos.length || !pendingPhotos.length) return undefined;
+    const timer = window.setTimeout(() => { setActiveBucket(null); setPhase("complete"); }, reducedMotion ? 0 : 850);
     return () => window.clearTimeout(timer);
-  }, [sortedIds, reducedMotion]);
+  }, [sortedIds, pendingPhotos.length, phase, reducedMotion]);
 
-  function restart() {
-    setFinished(false);
-    setSortedIds([]);
-    setActiveBucket(null);
-    setReplay((value) => value + 1);
+  const selectFolder = useCallback(async () => {
+    setError("");
+    let selected;
+    try { selected = await openDialog({ directory: true, multiple: false, title: "Choose your photo folder" }); }
+    catch { setError("The folder picker could not be opened. Run STOROGRAM as the Tauri desktop app."); setPhase("error"); return; }
+    if (!selected || Array.isArray(selected)) return;
+    setFolderName(selected.split(/[\\/]/).filter(Boolean).pop() || selected);
+    setPendingPhotos([]); setSortedIds([]); setPlanSummary(null);
+    setScan({ processed: 0, total: 0, percent: 0 }); setPhase("scanning");
+    try { await invoke("analyze_photos", { folderPath: selected }); }
+    catch (invokeError) { setError(String(invokeError)); setPhase("error"); }
+  }, []);
+
+  function restartAnimation() {
+    setSortedIds([]); setActiveBucket(null); setPhase(pendingPhotos.length ? "sorting" : "idle");
+    setRunKey((value) => value + 1);
   }
 
   return (
     <main className="min-h-screen overflow-hidden bg-[#F5F5F7] px-4 pb-8 pt-5 font-nunito text-[#30333B] sm:px-7 sm:pt-8 lg:px-12">
       <div className="mx-auto flex min-h-[calc(100vh-52px)] w-full max-w-[1440px] flex-col">
         <header className="flex flex-col gap-5 border-b border-[#E8E9EC] pb-6 sm:flex-row sm:items-center sm:justify-between sm:pb-7">
-          <div className="flex items-center gap-3">
-            <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-soft">
-              <Images size={24} />
-              <Sparkles className="absolute -right-1 -top-1 text-[#E9B94F]" size={15} fill="#E9B94F" />
-            </div>
-            <div><div className="text-lg font-black tracking-[-.7px]">STOROGRAM</div><div className="text-[10px] font-extrabold tracking-[1.7px] text-[#A2A6AE]">YOUR MEMORIES, BEAUTIFULLY SORTED</div></div>
-          </div>
-          <div className="flex items-center gap-2 self-start rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870] sm:self-auto"><ShieldCheck size={15} /> LOCAL-FIRST EXPERIENCE</div>
+          <div className="flex items-center gap-3"><div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-soft"><Images size={24} /><Sparkles className="absolute -right-1 -top-1 text-[#E9B94F]" size={15} fill="#E9B94F" /></div><div><div className="text-lg font-black tracking-[-.7px]">STOROGRAM</div><div className="text-[10px] font-extrabold tracking-[1.7px] text-[#A2A6AE]">YOUR MEMORIES, BEAUTIFULLY SORTED</div></div></div>
+          <div className="flex items-center gap-2 self-start rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870] sm:self-auto"><ShieldCheck size={15} /> PHOTOS STAY ON YOUR DEVICE</div>
         </header>
 
         <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col pt-8 sm:pt-10">
           <div className="mb-7 text-center">
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]" />{finished ? "ALL TIDIED UP" : "A LITTLE MAGIC IS HAPPENING"}
-            </div>
-            <h1 className="text-3xl font-black tracking-[-1.4px] text-[#30343C] sm:text-4xl md:text-[42px]">{finished ? "Your memories are organized." : "Sorting your memories…"}</h1>
-            <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{finished ? "Every moment has found its place. Make yourself at home." : "Finding the right place for every little moment."}</p>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]" />{phase === "idle" ? "A LOVELY LITTLE HOME FOR YOUR PHOTOS" : phase === "scanning" ? "LOOKING THROUGH YOUR PHOTO FOLDER" : phase === "sorting" ? "A LITTLE MAGIC IS HAPPENING" : phase === "error" ? "LET'S TRY THAT AGAIN" : "ALL TIDIED UP"}</div>
+            <h1 className="text-3xl font-black tracking-[-1.4px] text-[#30343C] sm:text-4xl md:text-[42px]">{phase === "idle" ? "Your memories, beautifully sorted." : phase === "scanning" ? "Getting to know your photos…" : phase === "sorting" ? "Finding every photo a home…" : phase === "error" ? "We hit a little snag." : "Your memories are organized."}</h1>
+            <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{phase === "idle" ? "Choose a folder and let STOROGRAM do the tidying." : phase === "scanning" ? "Scanning " + scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos" + (folderName ? " in " + folderName : "") + "…" : phase === "sorting" ? "Watch your own photos find their perfect place." : phase === "error" ? error : "Your originals have not been moved, renamed or deleted."}</p>
           </div>
 
-          <div className="mx-auto mb-7 w-full max-w-xl">
-            <div className="mb-2 flex items-center justify-between text-[11px] font-extrabold"><span className="text-[#858C95]">{sortedIds.length} of {TOTAL} photos sorted</span><span className="text-[#76A875] tabular-nums">{progress}%</span></div>
-            <div className="h-3 overflow-hidden rounded-full border border-white bg-[#E8EAE9] p-[2px] shadow-inner">
-              <motion.div className="h-full rounded-full bg-gradient-to-r from-[#A8CDA0] via-[#83B77D] to-[#6FA66D]" animate={{ width: progress + "%" }} transition={{ duration: reducedMotion ? 0 : 0.45, ease: "easeOut" }} />
-            </div>
-          </div>
+          {phase === "idle" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[32px] border border-white bg-white/85 px-6 py-9 text-center shadow-soft sm:px-10"><div className="mb-4 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /></div><h2 className="text-xl font-black text-[#3D424A]">Ready for a little photo magic?</h2><p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">Choose a folder on your computer. STOROGRAM will scan it privately and show you a visual sorting preview.</p><button type="button" onClick={selectFolder} className="mt-7 inline-flex min-h-16 w-full max-w-sm items-center justify-center gap-3 rounded-2xl bg-[#78A875] px-7 py-4 text-base font-extrabold text-white shadow-[0_12px_24px_rgba(95,145,91,.25)] transition hover:-translate-y-0.5 hover:bg-[#679765] focus:outline-none focus:ring-4 focus:ring-[#78A875]/20"><FolderOpen size={22} /> Select Photo Folder <ChevronRight size={19} /></button><p className="mt-4 text-[10px] font-bold text-[#A7ABB2]">Nothing is uploaded. Nothing is changed.</p></div>}
 
-          <LayoutGroup>
-            <div className="relative mb-7 flex min-h-[260px] flex-1 items-center justify-center sm:min-h-[300px] md:min-h-[340px]">
-              <AnimatePresence mode="wait">
-                {!finished ? (
-                  <motion.div key="pile" initial={reducedMotion ? false : { opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .94, y: -12 }} className="relative h-[250px] w-full max-w-[660px] overflow-hidden rounded-[32px] border border-white/90 bg-white/45 shadow-[inset_0_2px_20px_rgba(80,90,100,.035)] sm:h-[300px] md:h-[330px]">
-                    <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-full border border-white bg-white/85 px-3 py-1.5 text-[10px] font-extrabold text-[#858B95] shadow-sm backdrop-blur"><Images size={13} className="text-[#80A97A]" /> UNSORTED PILE <span className="rounded-full bg-[#F0F2EF] px-2 py-0.5 text-[#69736A]">{unsorted.length}</span></div>
-                    {unsorted.map((photo, index) => (
-                      <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: index + 1 }}>
-                        <img src={photo.src} alt="" draggable="false" className="h-full w-full select-none object-cover" />
-                      </motion.div>
-                    ))}
-                    <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex justify-center"><span className="rounded-full bg-white/80 px-3 py-1.5 text-[10px] font-bold text-[#969CA4] shadow-sm backdrop-blur">{sortedIds.length ? "Finding each photo its perfect home" : "A whole year of memories awaits…"}</span></div>
-                  </motion.div>
-                ) : (
-                  <motion.div key="complete" initial={reducedMotion ? false : { opacity: 0, scale: .9, y: 18 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={spring} className="flex w-full max-w-[660px] flex-col items-center rounded-[32px] border border-white bg-white px-6 py-10 text-center shadow-soft sm:px-10 sm:py-12">
-                    <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /><Sparkles className="absolute right-0 top-0 text-[#E7B84D]" size={19} fill="#E7B84D" /></div>
-                    <h2 className="text-2xl font-black tracking-[-.8px] sm:text-3xl">Your memories are organized.</h2>
-                    <p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">24 little moments, all tucked into their happy places. Your library is ready when you are.</p>
-                    <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("storogram:open-library"))} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-[#679765] focus:outline-none focus:ring-4 focus:ring-[#78A875]/20">View Your Storogram Library <ChevronRight size={17} /></button>
-                    <button type="button" onClick={restart} className="mt-4 inline-flex items-center gap-2 text-xs font-bold text-[#9AA0A8] transition hover:text-[#648F62]"><RotateCcw size={13} /> Replay the sorting demo</button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+          {phase === "error" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[28px] border border-[#F0DEDA] bg-white px-6 py-7 text-center shadow-soft"><AlertCircle size={30} className="text-[#C77D6D]" /><p className="mt-3 max-w-md text-sm font-semibold leading-6 text-[#8D7773]">{error}</p><button type="button" onClick={selectFolder} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-[#679765]"><FolderOpen size={17} /> Choose a folder</button></div>}
 
-            <div className="mb-3 flex items-center justify-between">
-              <div><h2 className="text-sm font-black text-[#454A53]">Everything in its place</h2><p className="mt-0.5 text-[10px] font-semibold text-[#A1A6AE]">Watch your memories find their home</p></div>
-              <span className="rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-[#8D949C] shadow-sm">{sortedIds.length} sorted</span>
-            </div>
-            <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-4">
-              {buckets.map((bucket) => <Tray key={bucket.id} definition={bucket} items={bucket.items} active={activeBucket === bucket.id && !finished} reducedMotion={reducedMotion} />)}
-            </div>
-          </LayoutGroup>
+          {(phase === "scanning" || phase === "sorting" || phase === "complete") && <>
+            <div className="mx-auto mb-7 w-full max-w-xl"><div className="mb-2 flex items-center justify-between text-[11px] font-extrabold"><span className="text-[#858C95]">{phase === "scanning" ? scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos scanned" : sortedIds.length.toLocaleString() + " of " + pendingPhotos.length.toLocaleString() + " photos sorted"}</span><span className="text-[#76A875] tabular-nums">{progress}%</span></div><div className="h-3 overflow-hidden rounded-full border border-white bg-[#E8EAE9] p-[2px] shadow-inner"><motion.div className="h-full rounded-full bg-gradient-to-r from-[#A8CDA0] via-[#83B77D] to-[#6FA66D]" animate={{ width: progress + "%" }} transition={{ duration: reducedMotion ? 0 : 0.35, ease: "easeOut" }} /></div></div>
+            <LayoutGroup>
+              <div className="relative mb-7 flex min-h-[260px] flex-1 items-center justify-center sm:min-h-[300px] md:min-h-[340px]">
+                <AnimatePresence mode="wait">
+                  {phase !== "complete" ? <motion.div key="pile" initial={reducedMotion ? false : { opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .94, y: -12 }} className="relative h-[250px] w-full max-w-[660px] overflow-hidden rounded-[32px] border border-white/90 bg-white/45 shadow-[inset_0_2px_20px_rgba(80,90,100,.035)] sm:h-[300px] md:h-[330px]">
+                    <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-full border border-white bg-white/85 px-3 py-1.5 text-[10px] font-extrabold text-[#858B95] shadow-sm backdrop-blur"><Images size={13} className="text-[#80A97A]" />{phase === "scanning" ? "PHOTO FOLDER" : "UNSORTED PILE"}<span className="rounded-full bg-[#F0F2EF] px-2 py-0.5 text-[#69736A]">{phase === "scanning" ? scan.total.toLocaleString() : unsorted.length.toLocaleString()}</span></div>
+                    {phase === "scanning" ? <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8DA58B]"><LoaderCircle size={34} className="animate-spin" /><span className="mt-3 text-xs font-bold text-[#969CA4]">Reading your photo details locally…</span></div> : unsorted.slice(0, 90).map((photo, index) => <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: 100 - index }}><img src={photo.src} alt="" draggable="false" loading="lazy" className="h-full w-full select-none object-cover" /></motion.div>)}
+                    {phase === "sorting" && <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex justify-center"><span className="rounded-full bg-white/80 px-3 py-1.5 text-[10px] font-bold text-[#969CA4] shadow-sm backdrop-blur">Your original photos are staying safely in place</span></div>}
+                  </motion.div> : <motion.div key="complete" initial={reducedMotion ? false : { opacity: 0, scale: .9, y: 18 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={spring} className="flex w-full max-w-[660px] flex-col items-center rounded-[32px] border border-white bg-white px-6 py-10 text-center shadow-soft sm:px-10 sm:py-12"><div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /><Sparkles className="absolute right-0 top-0 text-[#E7B84D]" size={19} fill="#E7B84D" /></div><h2 className="text-2xl font-black tracking-[-.8px] sm:text-3xl">Your memories are organized.</h2><p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">{(planSummary?.totalProcessed ?? pendingPhotos.length).toLocaleString()} photos analysed. {planSummary?.failed ? planSummary.failed + " files could not be read. " : ""}Your originals remain untouched.</p><button type="button" onClick={() => window.dispatchEvent(new CustomEvent("storogram:open-library", { detail: { photos: pendingPhotos, plan: planSummary } }))} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-[#679765]">View Your Storogram Library <ChevronRight size={17} /></button><button type="button" onClick={restartAnimation} className="mt-4 inline-flex items-center gap-2 text-xs font-bold text-[#9AA0A8] transition hover:text-[#648F62]"><RotateCcw size={13} /> Replay the sorting preview</button></motion.div>}
+                </AnimatePresence>
+              </div>
+              <div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-[#454A53]">Everything in its place</h2><p className="mt-0.5 text-[10px] font-semibold text-[#A1A6AE]">Categories are based on the local analysis results</p></div><span className="rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-[#8D949C] shadow-sm">{sortedIds.length.toLocaleString()} sorted</span></div>
+              <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-4">{definitions.map((definition) => <Tray key={definition.id} definition={definition.id === "year" ? yearDefinition : definition} items={bucketItems[definition.id]} active={activeBucket === definition.id && phase === "sorting"} reducedMotion={reducedMotion} />)}</div>
+            </LayoutGroup>
+          </>}
+          {phase === "idle" && <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-4">{definitions.map((definition) => <Tray key={definition.id} definition={definition} items={[]} active={false} reducedMotion={reducedMotion} />)}</div>}
         </section>
-
-        <footer className="mt-5 flex items-center justify-center gap-2 pb-2 text-[10px] font-bold text-[#A7ABB2]"><ShieldCheck size={13} className="text-[#83AE7D]" /> Demo photos are placeholders. Your real library will stay on your device.</footer>
+        <footer className="mt-5 flex items-center justify-center gap-2 pb-2 text-center text-[10px] font-bold text-[#A7ABB2]"><ShieldCheck size={13} className="shrink-0 text-[#83AE7D]" /> Your photos are analysed locally. STOROGRAM does not move, rename or delete originals.</footer>
       </div>
     </main>
   );
