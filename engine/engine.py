@@ -513,11 +513,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 year_dir.mkdir(parents=True, exist_ok=True)
                 if source.parent == year_dir.resolve():
                     skipped += 1
-                    continue
-                target = collision_safe_path(year_dir, source)
-                shutil.move(str(source), str(target))
-                moved_files.append({"source": str(source), "destination": str(target), "year": year})
-                moved += 1
+                else:
+                    target = collision_safe_path(year_dir, source)
+                    shutil.move(str(source), str(target))
+                    moved_files.append({"source": str(source), "destination": str(target), "year": year})
+                    moved += 1
             except FileNotFoundError:
                 skipped += 1
             except Exception as exc:
