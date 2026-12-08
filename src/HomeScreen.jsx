@@ -28,6 +28,7 @@ export default function HomeScreen({ library, onOpenLibrary, onImport, onRescan,
     ["best_shots", "duplicates", "screenshots"].forEach((key) => (library?.buckets?.[key] ?? []).forEach((path) => paths.add(path)));
     return paths.size;
   })();
+  const hasLibrary = count > 0;
   const backupDestination = library?._settings?.backup_destination || "";
 
   const chooseBackup = async () => {
@@ -60,11 +61,11 @@ export default function HomeScreen({ library, onOpenLibrary, onImport, onRescan,
 
         <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center py-10 text-center">
           <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-[28px] bg-white text-[#78A875] shadow-soft"><FolderOpen size={37}/></div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]"/>{library ? "YOUR COLLECTION IS SAFE ON THIS COMPUTER" : "A LOVELY LITTLE HOME FOR YOUR PHOTOS"}</div>
-          <h1 className="max-w-3xl text-3xl font-black tracking-[-1.5px] text-[#30343C] sm:text-5xl">{library ? "Welcome back to your memories." : "Your memories, beautifully sorted."}</h1>
-          <p className="mt-3 max-w-xl text-sm font-semibold leading-6 text-[#969CA4]">{library ? "Library loaded: " + count.toLocaleString() + " " + (count === 1 ? "photo" : "photos") + ". Your collection is ready whenever you are." : "Bring your photos home. STOROGRAM makes a local backup, then organises your collection into a beautiful library."}</p>
+          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]"/>{hasLibrary ? "YOUR COLLECTION IS SAFE ON THIS COMPUTER" : "A LOVELY LITTLE HOME FOR YOUR PHOTOS"}</div>
+          <h1 className="max-w-3xl text-3xl font-black tracking-[-1.5px] text-[#30343C] sm:text-5xl">{hasLibrary ? "Welcome back to your memories." : "Your memories, beautifully sorted."}</h1>
+          <p className="mt-3 max-w-xl text-sm font-semibold leading-6 text-[#969CA4]">{hasLibrary ? "Library loaded: " + count.toLocaleString() + " " + (count === 1 ? "photo" : "photos") + ". Your collection is ready whenever you are." : "Bring your photos home. STOROGRAM makes a local backup, then organises your collection into a beautiful library."}</p>
 
-          {library ? (
+          {hasLibrary ? (
             <div className="mt-8 w-full max-w-3xl rounded-[30px] border border-white bg-white/85 p-4 shadow-soft sm:p-6">
               <div className="mb-4 flex items-center justify-between px-1 text-left"><div><h2 className="text-sm font-black text-[#4A5159]">A few recent memories</h2><p className="mt-0.5 text-[10px] font-semibold text-[#A1A6AE]">A little glimpse of your collection</p></div><span className="rounded-full bg-[#F0F7EC] px-3 py-1 text-[10px] font-extrabold text-[#71956D]">{count.toLocaleString()} PHOTOS</span></div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
