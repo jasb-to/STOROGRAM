@@ -21,7 +21,7 @@ function buildLibraryPhotos(photos = [], plan = {}) {
       byPath.set(path, photo);
     });
   };
-  Object.entries(workingPlan?.buckets?.years ?? {}).forEach(([year, paths]) => add(paths, "year", year));
+  Object.entries(plan?.buckets?.years ?? {}).forEach(([year, paths]) => add(paths, "year", year));
   add(plan?.buckets?.best_shots, "best");
   add(plan?.buckets?.screenshots, "screenshots");
   add(plan?.buckets?.duplicates, "duplicates");
@@ -237,7 +237,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
       }
     }
     const total = modal.action === "move_years"
-      ? Object.values(plan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0)
+      ? Object.values(workingPlan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0)
       : duplicateCount;
     setActionProgress({ stage: modal.action, processed: 0, total, percent: 0 });
     try {
