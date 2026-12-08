@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles } from "lucide-react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -124,10 +124,14 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
     </motion.div>
   </div>;
 }
-export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
+export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPlanChange }) {
   const reducedMotion = useReducedMotion();
   const [workingPlan, setWorkingPlan] = useState(plan);
   const [workingPhotos, setWorkingPhotos] = useState(photos);
+  const planRef = useRef(plan);
+  const workingPhotosRef = useRef(photos);
+  planRef.current = workingPlan;
+  workingPhotosRef.current = workingPhotos;
   const libraryPhotos = useMemo(() => buildLibraryPhotos(workingPhotos, workingPlan), [workingPhotos, workingPlan]);
   const years = useMemo(() => Object.keys(workingPlan?.buckets?.years ?? {}).sort((a, b) => Number(b) - Number(a)), [workingPlan]);
   const [category, setCategory] = useState("all");
@@ -146,32 +150,49 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
         const payload = event.payload ?? {};
         if (mounted && (payload.stage === "move_years" || payload.stage === "trash_duplicates")) setActionProgress(payload);
       });
-      unlistenComplete = await listen("action_complete", (event) => {
+      unlistenComplete = await listen("action_complete", async (event) => {
         if (!mounted) return;
         setActionProgress(null);
         setModal(null);
         const result = event.payload ?? {};
+        let nextPlan = planRef.current;
+        let nextPhotos = null;
         if (result.action_type === "move_years" && Array.isArray(result.moved_files)) {
           const movedMap = new Map(result.moved_files.map((item) => [item.source, item.destination]));
           const remap = (paths) => Array.isArray(paths) ? paths.map((path) => movedMap.get(path) ?? path) : paths;
-          setWorkingPlan((current) => ({ ...current, buckets: {
-            ...current.buckets,
-            years: Object.fromEntries(Object.entries(current.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
-            best_shots: remap(current.buckets?.best_shots),
-            screenshots: remap(current.buckets?.screenshots),
-            duplicates: remap(current.buckets?.duplicates)
-          }}));
-          setWorkingPhotos((current) => current.map((photo) => {
+          nextPlan = { ...nextPlan, buckets: {
+            ...nextPlan.buckets,
+            years: Object.fromEntries(Object.entries(nextPlan.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
+            best_shots: remap(nextPlan.buckets?.best_shots),
+            screenshots: remap(nextPlan.buckets?.screenshots),
+            duplicates: remap(nextPlan.buckets?.duplicates)
+          }};
+          nextPhotos = (workingPhotosRef.current ?? []).map((photo) => {
             const nextPath = movedMap.get(photo.path);
             return nextPath ? { ...photo, id: nextPath, path: nextPath, src: convertFileSrc(nextPath) } : photo;
-          }));
+          });
         } else if (result.action_type === "trash_duplicates" && Array.isArray(result.trashed_paths)) {
           const removed = new Set(result.trashed_paths);
-          setWorkingPlan((current) => ({ ...current, buckets: {
-            ...current.buckets,
-            duplicates: (current.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
-          }}));
-          setWorkingPhotos((current) => current.filter((photo) => !removed.has(photo.path)));
+          nextPlan = { ...nextPlan, buckets: {
+            ...nextPlan.buckets,
+            duplicates: (nextPlan.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
+          }};
+          nextPhotos = (workingPhotosRef.current ?? []).filter((photo) => !removed.has(photo.path));
+        }
+        planRef.current = nextPlan;
+        setWorkingPlan(nextPlan);
+        if (nextPhotos) {
+          workingPhotosRef.current = nextPhotos;
+          setWorkingPhotos(nextPhotos);
+        }
+        try {
+          const saved = await invoke("save_library", { plan: nextPlan });
+          planRef.current = saved;
+          setWorkingPlan(saved);
+          onPlanChange?.(saved);
+        } catch (error) {
+          console.error("Could not persist the updated photo library:", error);
+          setModal({ title: "Library update needs attention", message: "The file action finished, but STOROGRAM could not save the updated library index. " + String(error) });
         }
         setActionResult(result);
       });
