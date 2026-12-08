@@ -1,27 +1,39 @@
 # STOROGRAM
 
-A warm, privacy-first photo sorting experience built with React, Vite, Tailwind CSS, Framer Motion and Lucide React.
+A warm, privacy-first desktop photo organizer built with React, Vite, Tailwind CSS, Framer Motion, Tauri v2 and a local Python analysis engine.
 
-## Run locally
+## Desktop development setup
+
+Install the platform prerequisites for Tauri v2, Node.js, Rust, and Python 3. Then:
 
 ```bash
 npm install
-npm run dev
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r engine/requirements.txt
+npm run tauri dev
 ```
 
-## Production build
+On Windows, activate the environment with `.venv\\Scripts\\activate`. If Python is not available as `python3` (or `python` on Windows), set `STOROGRAM_PYTHON` to the interpreter path before launching Tauri.
+
+The desktop app opens a native folder picker. The Rust command starts `engine/engine.py`, forwards its newline-delimited JSON stdout events to React as `progress_update`, reads the generated `sort_plan.json` from the app cache, and emits `analysis_complete`. The frontend uses Tauri's `convertFileSrc` and a per-analysis asset-protocol allowlist to display only image paths present in the result.
+
+## Current integration boundary
+
+- The Rust bridge currently invokes the system Python interpreter with `std::process::Command`. This is a development integration, not yet a packaged sidecar.
+- The Python environment must have `engine/requirements.txt` installed. HEIC/HEIF support is optional via `pillow-heif`.
+- The Python engine currently classifies photos by capture year, best burst shot, screenshots, and duplicates. It does not yet perform face recognition or populate a people category.
+- The Sorting Theater is a visual preview. It does not move, rename, or delete original files.
+- The completion button dispatches `storogram:open-library`; the full library/review screen still needs to be implemented.
+
+## Build
 
 ```bash
-npm run build
-npm run preview
+npm run tauri build
 ```
 
-## Sorting Theater
+A production release still needs a bundled Python runtime/sidecar, engine resource packaging, and platform-specific validation. The current Vite/React frontend can also be built independently with `npm run build`.
 
-The first screen is an animated demonstration using 24 Unsplash placeholder images and a deterministic mock sorting sequence. Photos animate from the unsorted pile into four trays, with live counts and a completion state.
+## Privacy
 
-The completion button dispatches a `storogram:open-library` browser event so the actual library view can be connected when that screen is implemented.
-
-## Important privacy distinction
-
-This is currently a frontend prototype, not the local photo-processing engine. It does not scan, move, classify, or delete files on the user's computer. The Unsplash placeholders and Google Fonts stylesheet make external network requests. Replace them with local thumbnails and a bundled font before presenting the demo as fully offline.
+Photo analysis runs locally and source photos are never modified by the engine. The current HTML shell still loads Nunito from Google Fonts; bundle the font locally before describing the entire application as fully offline.
