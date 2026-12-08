@@ -21,7 +21,7 @@ function buildLibraryPhotos(photos = [], plan = {}) {
       byPath.set(path, photo);
     });
   };
-  Object.entries(plan?.buckets?.years ?? {}).forEach(([year, paths]) => add(paths, "year", year));
+  Object.entries(workingPlan?.buckets?.years ?? {}).forEach(([year, paths]) => add(paths, "year", year));
   add(plan?.buckets?.best_shots, "best");
   add(plan?.buckets?.screenshots, "screenshots");
   add(plan?.buckets?.duplicates, "duplicates");
@@ -126,8 +126,10 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
 }
 export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   const reducedMotion = useReducedMotion();
-  const libraryPhotos = useMemo(() => buildLibraryPhotos(photos, plan), [photos, plan]);
-  const years = useMemo(() => Object.keys(plan?.buckets?.years ?? {}).sort((a, b) => Number(b) - Number(a)), [plan]);
+  const [workingPlan, setWorkingPlan] = useState(plan);
+  const [workingPhotos, setWorkingPhotos] = useState(photos);
+  const libraryPhotos = useMemo(() => buildLibraryPhotos(workingPhotos, workingPlan), [workingPhotos, workingPlan]);
+  const years = useMemo(() => Object.keys(workingPlan?.buckets?.years ?? {}).sort((a, b) => Number(b) - Number(a)), [workingPlan]);
   const [category, setCategory] = useState("all");
   const [selectedIds, setSelectedIds] = useState([]);
   const [reviewIds, setReviewIds] = useState([]);
@@ -148,7 +150,30 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
         if (!mounted) return;
         setActionProgress(null);
         setModal(null);
-        setActionResult(event.payload ?? {});
+        const result = event.payload ?? {};
+        if (result.action_type === "move_years" && Array.isArray(result.moved_files)) {
+          const movedMap = new Map(result.moved_files.map((item) => [item.source, item.destination]));
+          const remap = (paths) => Array.isArray(paths) ? paths.map((path) => movedMap.get(path) ?? path) : paths;
+          setWorkingPlan((current) => ({ ...current, buckets: {
+            ...current.buckets,
+            years: Object.fromEntries(Object.entries(current.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
+            best_shots: remap(current.buckets?.best_shots),
+            screenshots: remap(current.buckets?.screenshots),
+            duplicates: remap(current.buckets?.duplicates)
+          }}));
+          setWorkingPhotos((current) => current.map((photo) => {
+            const nextPath = movedMap.get(photo.path);
+            return nextPath ? { ...photo, id: nextPath, path: nextPath, src: convertFileSrc(nextPath) } : photo;
+          }));
+        } else if (result.action_type === "trash_duplicates" && Array.isArray(result.trashed_paths)) {
+          const removed = new Set(result.trashed_paths);
+          setWorkingPlan((current) => ({ ...current, buckets: {
+            ...current.buckets,
+            duplicates: (current.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
+          }}));
+          setWorkingPhotos((current) => current.filter((photo) => !removed.has(photo.path)));
+        }
+        setActionResult(result);
       });
       unlistenError = await listen("action_error", (event) => {
         if (!mounted) return;
@@ -174,8 +199,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   }, [category, libraryPhotos]);
 
   const activeItem = sidebarItems.find((item) => item.id === category) ?? sidebarItems[0];
-  const duplicateCount = plan?.buckets?.duplicates?.length ?? libraryPhotos.filter((photo) => photo.isDuplicate).length;
-  const screenshotCount = plan?.buckets?.screenshots?.length ?? libraryPhotos.filter((photo) => photo.isScreenshot).length;
+  const duplicateCount = workingPlan?.buckets?.duplicates?.length ?? libraryPhotos.filter((photo) => photo.isDuplicate).length;
+  const screenshotCount = workingPlan?.buckets?.screenshots?.length ?? libraryPhotos.filter((photo) => photo.isScreenshot).length;
   const selectedCount = selectedIds.filter((id) => visiblePhotos.some((photo) => photo.id === id)).length;
 
   const toggleSelected = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -188,7 +213,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
     if (category === "extras") {
       setModal({ action: "trash_duplicates", title: "Move duplicate copies to Trash?", message: "STOROGRAM will send " + duplicateCount.toLocaleString() + " duplicate copies from the reviewed sort plan to your operating system Trash/Recycle Bin. The retained copies and screenshots will not be touched." });
     } else if (category.startsWith("year:")) {
-      const count = Object.values(plan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0);
+      const count = Object.values(workingPlan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0);
       setModal({ action: "move_years", title: "Create your year folders?", message: "STOROGRAM will move " + count.toLocaleString() + " photos from the reviewed sort plan into " + years.length + " year folders. Choose an existing destination folder when you confirm." });
     } else if (selectedCount) {
       setModal({ title: "Selection saved for review", message: selectedCount.toLocaleString() + " photos are selected. File actions are available from the year and duplicates categories." });
@@ -196,7 +221,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   };
 
   const confirmAction = async () => {
-    if (!modal?.action || !plan?._plan_path) {
+    if (!modal?.action || !workingPlan?._plan_path) {
       setModal((current) => current ? { ...current, error: "The original sort_plan.json path is missing. Please run the scan again." } : current);
       return;
     }
@@ -216,7 +241,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
       : duplicateCount;
     setActionProgress({ stage: modal.action, processed: 0, total, percent: 0 });
     try {
-      await invoke("execute_file_actions", { actionType: modal.action, planPath: plan._plan_path, destination });
+      await invoke("execute_file_actions", { actionType: modal.action, planPath: workingPlan._plan_path, destination });
     } catch (error) {
       setActionProgress(null);
       setModal((current) => current ? { ...current, error: String(error) } : current);
@@ -268,7 +293,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
 
           <div className="absolute inset-x-0 bottom-0 z-20 border-t border-white/90 bg-white/90 px-5 py-4 shadow-[0_-8px_30px_rgba(40,45,55,.07)] backdrop-blur-xl sm:px-8">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-              <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Review before any deletion is enabled." : category.startsWith("year:") ? "Arrange your collection into year folders." : "Select photos to prepare a future action."}</div></div>
+              <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : category.startsWith("year:") ? "Arrange your collection into year folders." : "Select photos to prepare a future action."}</div></div>
               <button type="button" onClick={requestAction} disabled={category !== "extras" && !category.startsWith("year:") && !selectedCount}
                 className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#78A875] px-4 py-3 text-[11px] font-extrabold text-white shadow-[0_7px_16px_rgba(95,145,91,.2)] transition hover:-translate-y-0.5 hover:bg-[#679765] disabled:cursor-not-allowed disabled:bg-[#B8C8B5] disabled:shadow-none sm:px-5">
                 {category === "extras" ? <Trash2 size={15} /> : <Folder size={15} />}<span>{actionLabel}</span>
