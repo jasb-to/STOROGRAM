@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""
+STOROGRAM local photo analysis engine.
+
+This script is deliberately non-destructive: it reads image files and writes a
+JSON sorting plan. It never moves, renames, or deletes source photos.
+
+Install:
+    python -m pip install Pillow ImageHash
+    python -m pip install pillow-heif       # optional HEIC/HEIF decoding
+
+Run:
+    python engine.py "/path/to/photos"
+    python engine.py "/path/to/photos" --output ./sort_plan.json
+
+Stdout is newline-delimited JSON so a Tauri sidecar can parse progress events:
+    {"type":"progress","processed":100,"total":1500,"percent":6.67}
+    {"type":"complete","output":"...","total_processed":1500}
+Diagnostics and per-file warnings go to stderr.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+try:
+    from PIL import Image, ImageFilter, ImageStat, ExifTags, UnidentifiedImageError
+    import imagehash
+except ImportError as exc:
+    print(
+        "Missing dependency. Install with: python -m pip install Pillow ImageHash",
+        file=sys.stderr,
+    )
+    raise SystemExit(2) from exc
+
+SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
+EXIF_DATE_TAGS = (36867, 36868, 306)  # DateTimeOriginal, DateTimeDigitized, DateTime
+PHASH_DISTANCE = 4
+BURST_WINDOW_SECONDS = 2.0
+
+# Common full-resolution and logical screenshot sizes (portrait and landscape).
+# Detection also uses filename/EXIF hints; dimensions alone are intentionally
+# conservative to avoid labelling ordinary photographs as screenshots.
+SCREENSHOT_DIMENSIONS = {
+    (1170, 2532), (2532, 1170), (1179, 2556), (2556, 1179),
+    (1206, 2622), (2622, 1206), (1284, 2778), (2778, 1284),
+    (1290, 2796), (2796, 1290), (1242, 2688), (2688, 1242),
+    (1080, 2340), (2340, 1080), (1080, 2400), (2400, 1080),
+    (1440, 3200), (3200, 1440), (1440, 3120), (3120, 1440),
+    (720, 1280), (1280, 720), (750, 1334), (1334, 750),
+    (828, 1792), (1792, 828), (1125, 2436), (2436, 1125),
+    (1080, 1920), (1920, 1080),
+}
+SCREENSHOT_NAME_HINTS = ("screenshot", "screen shot", "screen_capture", "screen-capture")
+SCREENSHOT_EXIF_HINTS = ("screenshot", "screen capture", "android", "ios screenshot")
+
+
+@dataclass
+class Photo:
+    path: Path
+    width: int
+    height: int
+    file_size: int
+    md5: str
+    phash: object
+    captured_at: datetime
+    date_source: str
+    sharpness: float
+    is_screenshot: bool
+
+    @property
+    def resolution(self) -> int:
+        return self.width * self.height
+
+
+class BKTree:
+    """Burkhard-Keller tree for finding perceptual hashes within a Hamming radius."""
+
+    def __init__(self) -> None:
+        self.root = None
+
+    @staticmethod
+    def _distance(left: object, right: object) -> int:
+        return int(left - right)
+
+    def add(self, value: object, item: Photo) -> None:
+        if self.root is None:
+            self.root = [value, [item], {}]
+            return
+
+        node = self.root
+        while True:
+            distance = self._distance(value, node[0])
+            if distance == 0:
+                node[1].append(item)
+                return
+            child = node[2].get(distance)
+            if child is None:
+                node[2][distance] = [value, [item], {}]
+                return
+            node = child
+
+    def search(self, value: object, radius: int) -> List[Photo]:
+        if self.root is None:
+            return []
+        matches: List[Photo] = []
+        pending = [self.root]
+        while pending:
+            node = pending.pop()
+            distance = self._distance(value, node[0])
+            if distance <= radius:
+                matches.extend(node[1])
+            low, high = distance - radius, distance + radius
+            for edge, child in node[2].items():
+                if low <= edge <= high:
+                    pending.append(child)
+        return matches
+
+
+def emit(event: dict) -> None:
+    """Write one machine-readable event and flush for Tauri stdout readers."""
+    print(json.dumps(event, separators=(",", ":"), ensure_ascii=False), flush=True)
+
+
+def warn(message: str) -> None:
+    print(f"[STOROGRAM] {message}", file=sys.stderr, flush=True)
+
+
+def discover_images(root: Path) -> List[Path]:
+    paths: List[Path] = []
+    for current, dirs, files in os.walk(root, followlinks=False):
+        # Avoid descending into symlinked directories.
+        dirs[:] = sorted(d for d in dirs if not (Path(current) / d).is_symlink())
+        for filename in files:
+            path = Path(current) / filename
+            if path.suffix.lower() in SUPPORTED_EXTENSIONS:
+                paths.append(path)
+    return sorted(paths, key=lambda p: str(p).casefold())
+
+
+def md5_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.md5()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_exif_datetime(value: object) -> Optional[datetime]:
+    if not value:
+        return None
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="ignore")
+    text = str(value).strip()
+    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text[:19], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def extract_capture_date(image: Image.Image, path: Path) -> Tuple[datetime, str]:
+    try:
+        exif = image.getexif()
+        for tag in EXIF_DATE_TAGS:
+            captured = parse_exif_datetime(exif.get(tag))
+            if captured:
+                return captured, "exif"
+
+        # Some cameras store the original timestamp in the Exif IFD.
+        try:
+            exif_ifd = exif.get_ifd(34665)
+            for tag in EXIF_DATE_TAGS:
+                captured = parse_exif_datetime(exif_ifd.get(tag))
+                if captured:
+                    return captured, "exif"
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass
+    except Exception:
+        pass
+
+    try:
+        stat = path.stat()
+        # st_birthtime is available on some platforms. st_ctime is only a
+        # metadata-change time on Unix, so it is a documented portability fallback.
+        timestamp = getattr(stat, "st_birthtime", None)
+        if timestamp is None:
+            timestamp = stat.st_ctime
+        return datetime.fromtimestamp(timestamp), "filesystem"
+    except (OSError, OverflowError, ValueError):
+        return datetime.fromtimestamp(0), "unknown"
+
+
+def get_exif_text(image: Image.Image) -> str:
+    pieces: List[str] = []
+    try:
+        exif = image.getexif()
+        for tag, value in exif.items():
+            name = ExifTags.TAGS.get(tag, str(tag))
+            if name.lower() in {"software", "imagedescription", "make", "model"}:
+                pieces.append(str(value))
+        try:
+            ifd = exif.get_ifd(34665)
+            pieces.extend(str(value) for value in ifd.values())
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return " ".join(pieces).lower()
+
+
+def is_screenshot(path: Path, width: int, height: int, exif_text: str) -> bool:
+    name = path.name.lower().replace("_", " ").replace("-", " ")
+    if any(hint.replace("_", " ").replace("-", " ") in name for hint in SCREENSHOT_NAME_HINTS):
+        return True
+    if (width, height) in SCREENSHOT_DIMENSIONS:
+        return True
+    return any(hint in exif_text for hint in SCREENSHOT_EXIF_HINTS)
+
+
+def calculate_sharpness(image: Image.Image) -> float:
+    """Estimate detail using variance of Pillow's FIND_EDGES response."""
+    sample = image.convert("L")
+    sample.thumbnail((512, 512))
+    edges = sample.filter(ImageFilter.FIND_EDGES)
+    return float(ImageStat.Stat(edges).var[0])
+
+
+def load_photo(path: Path) -> Photo:
+    with Image.open(path) as image:
+        image.load()
+        width, height = image.size
+        if width <= 0 or height <= 0:
+            raise ValueError("image has invalid dimensions")
+
+        captured_at, date_source = extract_capture_date(image, path)
+        exif_text = get_exif_text(image)
+        screenshot = is_screenshot(path, width, height, exif_text)
+        sharpness = calculate_sharpness(image)
+        # pHash is computed from a copy to avoid changing the opened source image.
+        perceptual_hash = imagehash.phash(image.convert("RGB"))
+        file_size = path.stat().st_size
+
+    return Photo(
+        path=path,
+        width=width,
+        height=height,
+        file_size=file_size,
+        md5=md5_file(path),
+        phash=perceptual_hash,
+        captured_at=captured_at,
+        date_source=date_source,
+        sharpness=sharpness,
+        is_screenshot=screenshot,
+    )
+
+
+def choose_duplicate_winner(group: Sequence[Photo]) -> Photo:
+    # Prefer pixel resolution, then file size, then stable lexical path.
+    return max(group, key=lambda p: (p.resolution, p.file_size, str(p.path).casefold()))
+
+
+def find_duplicate_groups(photos: Sequence[Photo], distance: int) -> List[List[Photo]]:
+    """Merge exact and near-duplicate relationships into connected components."""
+    parent = list(range(len(photos)))
+    rank = [0] * len(photos)
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(a: int, b: int) -> None:
+        root_a, root_b = find(a), find(b)
+        if root_a == root_b:
+            return
+        if rank[root_a] < rank[root_b]:
+            root_a, root_b = root_b, root_a
+        parent[root_b] = root_a
+        if rank[root_a] == rank[root_b]:
+            rank[root_a] += 1
+
+    exact: Dict[str, int] = {}
+    for index, photo in enumerate(photos):
+        previous = exact.get(photo.md5)
+        if previous is None:
+            exact[photo.md5] = index
+        else:
+            union(index, previous)
+
+    tree = BKTree()
+    for index, photo in enumerate(photos):
+        for candidate in tree.search(photo.phash, distance):
+            candidate_index = photos.index(candidate)
+            union(index, candidate_index)
+        tree.add(photo.phash, photo)
+
+    components: Dict[int, List[Photo]] = defaultdict(list)
+    for index, photo in enumerate(photos):
+        components[find(index)].append(photo)
+
+    return [group for group in components.values() if len(group) > 1]
+
+
+def select_best_burst_shots(photos: Sequence[Photo]) -> List[Photo]:
+    """Select the sharpest frame from each consecutive <=2s burst of 2+ photos."""
+    ordered = sorted(photos, key=lambda p: (p.captured_at, str(p.path).casefold()))
+    selected: List[Photo] = []
+    burst: List[Photo] = []
+
+    def finish_burst() -> None:
+        if len(burst) > 1:
+            selected.append(max(burst, key=lambda p: (p.sharpness, p.resolution, str(p.path).casefold())))
+
+    for photo in ordered:
+        if burst and (photo.captured_at - burst[-1].captured_at).total_seconds() > BURST_WINDOW_SECONDS:
+            finish_burst()
+            burst = []
+        burst.append(photo)
+    finish_burst()
+    return selected
+
+
+def atomic_write_json(destination: Path, payload: dict) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temp_name: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(destination.parent),
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temp_name = handle.name
+            json.dump(payload, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, destination)
+    except Exception:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+        raise
+
+
+def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_every: int) -> dict:
+    paths = discover_images(root)
+    total = len(paths)
+    emit({"type": "start", "total": total, "root": str(root)})
+
+    analysed: List[Photo] = []
+    failed: List[dict] = []
+    for index, path in enumerate(paths, start=1):
+        try:
+            analysed.append(load_photo(path))
+        except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:
+            failed.append({"path": str(path), "reason": str(exc)[:300]})
+            warn(f"Skipping unreadable image {path}: {exc}")
+        except Exception as exc:
+            failed.append({"path": str(path), "reason": str(exc)[:300]})
+            warn(f"Skipping {path} after unexpected image error: {exc}")
+
+        if index % progress_every == 0 or index == total:
+            emit({
+                "type": "progress",
+                "stage": "analysing",
+                "processed": index,
+                "total": total,
+                "successful": len(analysed),
+                "failed": len(failed),
+                "percent": round((index / total) * 100, 2) if total else 100,
+            })
+
+    duplicate_groups = find_duplicate_groups(analysed, phash_distance)
+    duplicate_paths: List[str] = []
+    duplicate_ids = set()
+    for group in duplicate_groups:
+        winner = choose_duplicate_winner(group)
+        for photo in group:
+            if photo.path != winner.path:
+                duplicate_paths.append(str(photo.path))
+                duplicate_ids.add(str(photo.path))
+
+    # Screenshot classification is applied after duplicate grouping so a
+    # duplicate screenshot still appears in the duplicates bucket as well.
+    screenshots = [
+        str(photo.path) for photo in analysed
+        if photo.is_screenshot and str(photo.path) not in duplicate_ids
+    ]
+
+    eligible_for_years = [
+        photo for photo in analysed
+        if str(photo.path) not in duplicate_ids and not photo.is_screenshot
+    ]
+    years: Dict[str, List[str]] = defaultdict(list)
+    for photo in sorted(eligible_for_years, key=lambda p: (p.captured_at, str(p.path).casefold())):
+        years[str(photo.captured_at.year)].append(str(photo.path))
+
+    best_shots = select_best_burst_shots(eligible_for_years)
+    best_shot_paths = [str(photo.path) for photo in best_shots]
+
+    return {
+        "total_processed": len(analysed),
+        "total_found": total,
+        "failed_count": len(failed),
+        "buckets": {
+            "years": dict(sorted(years.items())),
+            "best_shots": best_shot_paths,
+            "duplicates": sorted(duplicate_paths, key=str.casefold),
+            "screenshots": sorted(screenshots, key=str.casefold),
+        },
+        "duplicate_groups": len(duplicate_groups),
+        "analysis": {
+            "phash_distance": phash_distance,
+            "burst_window_seconds": BURST_WINDOW_SECONDS,
+            "date_fallback": "filesystem birth time where available, otherwise ctime",
+            "non_destructive": True,
+        },
+        "errors": failed,
+    }
+
+
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
+    parser.add_argument("folder", help="Folder to scan recursively")
+    parser.add_argument(
+        "--output",
+        default="sort_plan.json",
+        help="Output JSON path (default: sort_plan.json in the current working directory)",
+    )
+    parser.add_argument(
+        "--phash-distance",
+        type=int,
+        default=PHASH_DISTANCE,
+        help="Maximum pHash Hamming distance for perceptual duplicates (default: 4)",
+    )
+    parser.add_argument(
+        "--progress-every",
+        type=int,
+        default=100,
+        help="Emit a progress event every N discovered images (default: 100)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = parse_args(argv)
+    root = Path(args.folder).expanduser().resolve()
+    output = Path(args.output).expanduser().resolve()
+
+    if not root.exists():
+        warn(f"Folder does not exist: {root}")
+        return 2
+    if not root.is_dir():
+        warn(f"Path is not a directory: {root}")
+        return 2
+    if args.phash_distance < 0 or args.phash_distance > 16:
+        warn("--phash-distance must be between 0 and 16")
+        return 2
+    if args.progress_every < 1:
+        warn("--progress-every must be at least 1")
+        return 2
+
+    try:
+        try:
+            import pillow_heif  # type: ignore
+            pillow_heif.register_heif_opener()
+        except ImportError:
+            warn("pillow-heif is not installed; HEIC/HEIF files may be skipped. Install: pip install pillow-heif")
+        except Exception as exc:
+            warn(f"Could not register HEIC decoder: {exc}")
+
+        plan = build_sort_plan(root, output, args.phash_distance, args.progress_every)
+        atomic_write_json(output, plan)
+        emit({
+            "type": "complete",
+            "output": str(output),
+            "total_processed": plan["total_processed"],
+            "total_found": plan["total_found"],
+            "failed": plan["failed_count"],
+            "duplicate_groups": plan["duplicate_groups"],
+        })
+        return 0
+    except KeyboardInterrupt:
+        warn("Interrupted by user; no source files were changed.")
+        return 130
+    except Exception as exc:
+        warn(f"Fatal engine error: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
