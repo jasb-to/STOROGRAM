@@ -21,10 +21,10 @@ The desktop app opens a native folder picker. The Rust command starts `engine/en
 ## Current integration boundary
 
 - The Rust bridge currently invokes the system Python interpreter with `std::process::Command`. This is a development integration, not yet a packaged sidecar.
-- The Python environment must have `engine/requirements.txt` installed. HEIC/HEIF support is optional via `pillow-heif`.
+- The Python environment must have `engine/requirements.txt` installed, including send2trash. HEIC/HEIF support is optional via pillow-heif.
 - The Python engine currently classifies photos by capture year, best burst shot, screenshots, and duplicates. It does not yet perform face recognition or populate a people category.
-- The Sorting Theater is a visual preview. It does not move, rename, or delete original files.
-- The completion button dispatches `storogram:open-library`; the full library/review screen still needs to be implemented.
+- The Sorting Theater is a visual preview and does not change files. Confirmed library actions move year-bucket photos to a selected destination or move identified duplicate copies to OS Trash; no permanent-delete operation is provided.
+- The completion button opens the organised library. Phase 5 adds explicit confirmation-based file actions: year buckets can be moved into a user-selected destination, and duplicate copies are sent to the operating system Trash/Recycle Bin with send2trash. The Rust bridge forwards action progress and emits action_complete; the library refreshes its local paths after successful operations.
 
 ## Build
 
