@@ -248,6 +248,18 @@ fn run_file_actions(
 
     let mut summary = final_event.lock().map_err(|_| "Could not read action result")?
         .clone().unwrap_or_else(|| serde_json::json!({}));
+    if let Some(moved_files) = summary.get("moved_files").and_then(Value::as_array) {
+        for item in moved_files {
+            if let Some(path) = item.get("destination").and_then(Value::as_str) {
+                let destination_file = PathBuf::from(path);
+                if destination_file.is_file() {
+                    app.asset_protocol_scope()
+                        .allow_file(destination_file)
+                        .map_err(|e| format!("Could not grant access to moved photo: {e}"))?;
+                }
+            }
+        }
+    }
     if let Some(object) = summary.as_object_mut() {
         object.insert("action_type".into(), Value::String(action_type));
         object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
