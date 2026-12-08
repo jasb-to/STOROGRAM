@@ -507,8 +507,6 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 source = raw_source.resolve(strict=True)
                 if not source.is_file():
                     raise ValueError("Source is not a regular file.")
-                if not source.is_relative_to(source_root):
-                    raise ValueError("Source path is outside the original scanned folder.")
                 year_dir = destination_root / year
                 if year_dir.is_symlink():
                     raise ValueError("Year destination is a symbolic link.")
@@ -516,6 +514,8 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 if source.parent == year_dir.resolve():
                     skipped += 1
                 else:
+                    if not source.is_relative_to(source_root):
+                        raise ValueError("Source path is outside the original scanned folder.")
                     target = collision_safe_path(year_dir, source)
                     shutil.move(str(source), str(target))
                     moved_files.append({"source": str(source), "destination": str(target), "year": year})
