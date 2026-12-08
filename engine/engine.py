@@ -27,6 +27,7 @@ import json
 import os
 import sys
 import tempfile
+import shutil
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -436,9 +437,135 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
     }
 
 
+def collision_safe_path(directory: Path, source: Path) -> Path:
+    """Return a destination that never overwrites an existing file."""
+    candidate = directory / source.name
+    if not candidate.exists():
+        return candidate
+    stem, suffix = source.stem, source.suffix
+    index = 1
+    while True:
+        candidate = directory / f"{stem}_{index}{suffix}"
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str) -> dict:
+    """Execute only paths explicitly listed in a previously reviewed sort plan."""
+    if action_type not in {"move_years", "trash_duplicates"}:
+        raise ValueError(f"Unsupported action type: {action_type}")
+
+    plan_file = Path(plan_path).expanduser().resolve(strict=True)
+    if not plan_file.is_file():
+        raise ValueError("The sort plan path is not a file.")
+    with plan_file.open("r", encoding="utf-8") as handle:
+        plan = json.load(handle)
+
+    buckets = plan.get("buckets")
+    if not isinstance(buckets, dict):
+        raise ValueError("Sort plan is missing its buckets object.")
+
+    if action_type == "move_years":
+        years = buckets.get("years")
+        if not isinstance(years, dict):
+            raise ValueError("Sort plan does not contain valid year folders.")
+        destination_root = Path(destination_base_dir).expanduser().resolve()
+        destination_root.mkdir(parents=True, exist_ok=True)
+        jobs = []
+        for year, paths in sorted(years.items(), reverse=True):
+            if not isinstance(year, str) or not (len(year) == 4 and year.isdigit()):
+                raise ValueError(f"Invalid year folder name in sort plan: {year!r}")
+            if not isinstance(paths, list):
+                raise ValueError(f"Invalid photo list for year {year}.")
+            for raw_path in paths:
+                if isinstance(raw_path, str) and raw_path:
+                    jobs.append((year, Path(raw_path).expanduser()))
+        total = len(jobs)
+        emit({"type": "start", "stage": "move_years", "total": total})
+        moved = skipped = failed = 0
+        errors = []
+        for index, (year, raw_source) in enumerate(jobs, start=1):
+            try:
+                source = raw_source.resolve(strict=True)
+                if not source.is_file() or source.is_symlink():
+                    raise ValueError("Source is not a regular file.")
+                year_dir = destination_root / year
+                year_dir.mkdir(parents=True, exist_ok=True)
+                target = collision_safe_path(year_dir, source)
+                shutil.move(str(source), str(target))
+                moved += 1
+            except FileNotFoundError:
+                skipped += 1
+            except Exception as exc:
+                failed += 1
+                if len(errors) < 100:
+                    errors.append({"path": str(raw_source), "reason": str(exc)[:300]})
+                warn(f"Could not move {raw_source}: {exc}")
+            if index % 10 == 0 or index == total:
+                emit({
+                    "type": "progress", "stage": "move_years",
+                    "processed": index, "total": total, "moved": moved,
+                    "skipped": skipped, "failed": failed,
+                    "percent": round(index / total * 100, 2) if total else 100,
+                })
+        summary = {"type": "complete", "action_type": action_type, "destination": str(destination_root),
+                   "total": total, "moved": moved, "skipped": skipped, "failed": failed, "errors": errors}
+        emit(summary)
+        return summary
+
+    duplicates = buckets.get("duplicates")
+    if not isinstance(duplicates, list):
+        raise ValueError("Sort plan does not contain a valid duplicates list.")
+    try:
+        from send2trash import send2trash
+    except ImportError as exc:
+        raise RuntimeError("Missing dependency. Install with: python -m pip install send2trash") from exc
+
+    total = len(duplicates)
+    emit({"type": "start", "stage": "trash_duplicates", "total": total})
+    trashed = skipped = failed = 0
+    errors = []
+    seen = set()
+    for index, raw_path in enumerate(duplicates, start=1):
+        try:
+            if not isinstance(raw_path, str) or not raw_path:
+                raise ValueError("Invalid duplicate path in sort plan.")
+            source = Path(raw_path).expanduser().resolve(strict=True)
+            if str(source) in seen:
+                skipped += 1
+            elif not source.is_file() or source.is_symlink():
+                raise ValueError("Duplicate is not a regular file.")
+            else:
+                seen.add(str(source))
+                send2trash(str(source))
+                trashed += 1
+        except FileNotFoundError:
+            skipped += 1
+        except Exception as exc:
+            failed += 1
+            if len(errors) < 100:
+                errors.append({"path": str(raw_path), "reason": str(exc)[:300]})
+            warn(f"Could not send duplicate to Trash: {raw_path}: {exc}")
+        if index % 10 == 0 or index == total:
+            emit({
+                "type": "progress", "stage": "trash_duplicates",
+                "processed": index, "total": total, "trashed": trashed,
+                "skipped": skipped, "failed": failed,
+                "percent": round(index / total * 100, 2) if total else 100,
+            })
+    summary = {"type": "complete", "action_type": action_type, "destination": "",
+               "total": total, "trashed": trashed, "skipped": skipped, "failed": failed, "errors": errors}
+    emit(summary)
+    return summary
+
+
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
-    parser.add_argument("folder", help="Folder to scan recursively")
+    parser.add_argument("folder", nargs="?", help="Folder to scan recursively")
+    parser.add_argument("--action", choices=["move_years", "trash_duplicates"], help="Execute a reviewed sort plan")
+    parser.add_argument("--plan", help="Path to the reviewed sort_plan.json")
+    parser.add_argument("--destination", default="", help="Destination base folder for move_years")
     parser.add_argument(
         "--output",
         default="sort_plan.json",
@@ -461,6 +588,26 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.action:
+        if not args.plan:
+            warn("--plan is required when --action is used")
+            return 2
+        if args.action == "move_years" and not args.destination:
+            warn("--destination is required for move_years")
+            return 2
+        try:
+            execute_sort_plan(args.plan, args.action, args.destination)
+            return 0
+        except KeyboardInterrupt:
+            warn("Interrupted. Files already moved to year folders or Trash remain there; no permanent deletion occurred.")
+            return 130
+        except Exception as exc:
+            warn(f"File action failed: {exc}")
+            return 1
+
+    if not args.folder:
+        warn("A photo folder is required for analysis.")
+        return 2
     root = Path(args.folder).expanduser().resolve()
     output = Path(args.output).expanduser().resolve()
 
