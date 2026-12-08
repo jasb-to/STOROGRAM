@@ -361,6 +361,17 @@ fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
         buckets.insert(key.into(), Value::Array(values));
     }
 
+    let old_settings = merged.get("_settings").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let new_settings = incoming.get("_settings").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let mut settings = old_settings.as_object().cloned().unwrap_or_default();
+    if let Some(values) = new_settings.as_object() {
+        for (key, value) in values { settings.insert(key.clone(), value.clone()); }
+    }
+    let old_meta = merged.get("_library").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let mut roots = old_meta.get("source_roots").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(root) = incoming.get("source_root").and_then(Value::as_str) {
+        if !roots.iter().any(|v| v.as_str() == Some(root)) { roots.push(Value::String(root.to_owned())); }
+    }
     if let Some(object) = merged.as_object_mut() {
         for (key, value) in incoming.as_object().unwrap() {
             if key != "buckets" && key != "_settings" && key != "_library" && key != "_plan_path" {
@@ -368,18 +379,7 @@ fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
             }
         }
         object.insert("buckets".into(), Value::Object(buckets));
-        let old_settings = merged.get("_settings").cloned().unwrap_or_else(|| serde_json::json!({}));
-        let new_settings = incoming.get("_settings").cloned().unwrap_or_else(|| serde_json::json!({}));
-        let mut settings = old_settings.as_object().cloned().unwrap_or_default();
-        if let Some(values) = new_settings.as_object() {
-            for (key, value) in values { settings.insert(key.clone(), value.clone()); }
-        }
         object.insert("_settings".into(), Value::Object(settings));
-        let old_meta = merged.get("_library").cloned().unwrap_or_else(|| serde_json::json!({}));
-        let mut roots = old_meta.get("source_roots").and_then(Value::as_array).cloned().unwrap_or_default();
-        if let Some(root) = incoming.get("source_root").and_then(Value::as_str) {
-            if !roots.iter().any(|v| v.as_str() == Some(root)) { roots.push(Value::String(root.to_owned())); }
-        }
         object.insert("_library".into(), serde_json::json!({
             "version": 1,
             "updated_at": chrono_placeholder_now(),
