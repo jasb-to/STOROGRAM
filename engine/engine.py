@@ -487,11 +487,18 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         errors = []
         for index, (year, raw_source) in enumerate(jobs, start=1):
             try:
+                if raw_source.is_symlink():
+                    raise ValueError("Symbolic-link sources are not moved.")
                 source = raw_source.resolve(strict=True)
-                if not source.is_file() or source.is_symlink():
+                if not source.is_file():
                     raise ValueError("Source is not a regular file.")
                 year_dir = destination_root / year
+                if year_dir.is_symlink():
+                    raise ValueError("Year destination is a symbolic link.")
                 year_dir.mkdir(parents=True, exist_ok=True)
+                if source.parent == year_dir.resolve():
+                    skipped += 1
+                    continue
                 target = collision_safe_path(year_dir, source)
                 shutil.move(str(source), str(target))
                 moved += 1
@@ -531,10 +538,13 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         try:
             if not isinstance(raw_path, str) or not raw_path:
                 raise ValueError("Invalid duplicate path in sort plan.")
-            source = Path(raw_path).expanduser().resolve(strict=True)
+            raw_source = Path(raw_path).expanduser()
+            if raw_source.is_symlink():
+                raise ValueError("Symbolic-link duplicates are not sent to Trash.")
+            source = raw_source.resolve(strict=True)
             if str(source) in seen:
                 skipped += 1
-            elif not source.is_file() or source.is_symlink():
+            elif not source.is_file():
                 raise ValueError("Duplicate is not a regular file.")
             else:
                 seen.add(str(source))
