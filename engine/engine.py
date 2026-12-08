@@ -592,10 +592,90 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
     return summary
 
 
+
+def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def copy_source_folder(source_value: str, destination_value: str, progress_every: int = 25) -> dict:
+    """Copy supported photo files into a backup folder without changing the source.
+
+    Relative directory structure is retained. Existing identical files are skipped;
+    conflicting names receive a numbered suffix rather than being overwritten.
+    """
+    source = Path(source_value).expanduser().resolve(strict=True)
+    destination = Path(destination_value).expanduser().resolve(strict=True)
+    if not source.is_dir() or not destination.is_dir():
+        raise ValueError("Source and backup destination must both be existing folders.")
+    if source == destination or destination.is_relative_to(source) or source.is_relative_to(destination):
+        raise ValueError("Choose separate source and backup folders; neither may contain the other.")
+
+    paths = discover_images(source)
+    total = len(paths)
+    emit({"type": "start", "stage": "backup_copy", "total": total, "source": str(source), "destination": str(destination)})
+    copied = skipped = failed = 0
+    errors = []
+    for index, raw_path in enumerate(paths, start=1):
+        try:
+            if raw_path.is_symlink():
+                raise ValueError("Symbolic-link files are not copied.")
+            src = raw_path.resolve(strict=True)
+            if not src.is_file() or not src.is_relative_to(source):
+                raise ValueError("Source is not a regular file inside the selected folder.")
+            relative = src.relative_to(source)
+            target_dir = destination / relative.parent
+            # Do not traverse a symlink planted inside the destination tree.
+            current = destination
+            for part in relative.parent.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("A destination subfolder is a symbolic link.")
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = target_dir / src.name
+            if target.exists():
+                if target.is_file() and not target.is_symlink() and sha256_file(src) == sha256_file(target):
+                    skipped += 1
+                else:
+                    target = collision_safe_path(target_dir, src)
+                    shutil.copy2(src, target)
+                    copied += 1
+            else:
+                shutil.copy2(src, target)
+                copied += 1
+        except Exception as exc:
+            failed += 1
+            if len(errors) < 100:
+                errors.append({"path": str(raw_path), "reason": str(exc)[:300]})
+            warn(f"Could not back up {raw_path}: {exc}")
+
+        if index % max(1, progress_every) == 0 or index == total:
+            emit({
+                "type": "progress", "stage": "backup_copy",
+                "processed": index, "total": total, "copied": copied,
+                "skipped": skipped, "failed": failed,
+                "percent": round(index / total * 100, 2) if total else 100,
+            })
+
+    summary = {
+        "type": "complete", "stage": "backup_copy",
+        "source": str(source), "destination": str(destination),
+        "total": total, "copied": copied, "skipped": skipped,
+        "failed": failed, "errors": errors,
+    }
+    emit(summary)
+    if failed and not copied and not skipped:
+        raise RuntimeError("No files could be backed up. Check the error log.")
+    return summary
+
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
     parser.add_argument("folder", nargs="?", help="Folder to scan recursively")
     parser.add_argument("--action", choices=["move_years", "trash_duplicates"], help="Execute a reviewed sort plan")
+    parser.add_argument("--copy-source", help="Copy supported photos from this source folder into --destination before analysis")
     parser.add_argument("--plan", help="Path to the reviewed sort_plan.json")
     parser.add_argument("--destination", default="", help="Destination base folder for move_years")
     parser.add_argument(
@@ -620,6 +700,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.copy_source:
+        if not args.destination:
+            warn("--destination is required with --copy-source")
+            return 2
+        try:
+            copy_source_folder(args.copy_source, args.destination, args.progress_every)
+            return 0
+        except KeyboardInterrupt:
+            warn("Backup copy interrupted. Source files remain untouched; copied files remain in the destination.")
+            return 130
+        except Exception as exc:
+            warn(f"Backup copy failed: {exc}")
+            return 1
+
     if args.action:
         if not args.plan:
             warn("--plan is required when --action is used")
