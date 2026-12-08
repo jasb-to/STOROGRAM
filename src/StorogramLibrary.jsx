@@ -40,12 +40,12 @@ function buildLibraryPhotos(photos = [], plan = {}) {
 function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, reducedMotion }) {
   const [loaded, setLoaded] = useState(false);
   return (
-    <motion.article layout initial={reducedMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: .94 }} transition={reducedMotion ? { duration: 0 } : spring}
-      className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] transition-shadow hover:shadow-[0_12px_28px_rgba(48,55,65,.13)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
+    <article
+      className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
       <div className="relative overflow-hidden rounded-[15px] bg-[#ECEEF0]">
         {!loaded && <div className="absolute inset-0 min-h-32 animate-pulse bg-[#ECEEF0]" />}
         <img src={photo.src} alt="" loading="lazy" draggable="false" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)}
-          className="block h-auto max-h-[520px] min-h-24 w-full select-none object-cover transition duration-500 group-hover:scale-[1.015]" />
+          className="block h-auto max-h-[520px] min-h-24 w-full select-none object-cover" />
         <div className={"absolute inset-x-0 top-0 flex items-center justify-between p-2 transition-opacity " + (selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
           <button type="button" aria-label={selected ? "Deselect photo" : "Select photo"} onClick={() => onToggle(photo.id)}
             className={"flex h-8 w-8 items-center justify-center rounded-xl border shadow-sm backdrop-blur " + (selected ? "border-[#78A875] bg-[#78A875] text-white" : "border-white/90 bg-white/90 text-[#6F9870]")}>
@@ -59,7 +59,7 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
         <span className="truncate text-[10px] font-bold text-[#7F8790]" title={photo.path}>{photo.path.split(/[\\/]/).pop()}</span>
         {photo.year && <span className="shrink-0 rounded-full bg-[#EFF4ED] px-2 py-0.5 text-[9px] font-extrabold text-[#779673]">{photo.year}</span>}
       </div>
-    </motion.article>
+    </article>
   );
 }
 
@@ -242,10 +242,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   };
 
   const confirmAction = async () => {
-    if (!modal?.action || !workingPlan?._plan_path) {
-      setModal((current) => current ? { ...current, error: "The original sort_plan.json path is missing. Please run the scan again." } : current);
-      return;
-    }
+    if (!modal?.action) return;
     let destination = "";
     if (modal.action === "move_years") {
       try {
@@ -262,7 +259,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
       : duplicateCount;
     setActionProgress({ stage: modal.action, processed: 0, total, percent: 0 });
     try {
-      await invoke("execute_file_actions", { actionType: modal.action, planPath: workingPlan._plan_path, destination });
+      await invoke("execute_file_actions", { actionType: modal.action, destination });
     } catch (error) {
       setActionProgress(null);
       setModal((current) => current ? { ...current, error: String(error) } : current);
@@ -307,9 +304,9 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
-            {visiblePhotos.length ? <motion.div layout className="columns-2 gap-3 sm:columns-3 sm:gap-4 xl:columns-4 2xl:columns-5">
-              <AnimatePresence mode="popLayout">{visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} markedForReview={reviewIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={(id) => setReviewIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} reducedMotion={reducedMotion} />)}</AnimatePresence>
-            </motion.div> : <div className="flex min-h-[360px] flex-col items-center justify-center text-center"><div className="flex h-16 w-16 items-center justify-center rounded-[24px] bg-white text-[#A5B69F] shadow-sm"><Images size={28} /></div><h2 className="mt-4 text-lg font-black text-[#505761]">Nothing here just yet</h2><p className="mt-1 max-w-xs text-xs font-semibold leading-5 text-[#A0A6AE]">This category doesn't contain any photos from the current scan.</p></div>}
+            {visiblePhotos.length ? <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 xl:columns-4 2xl:columns-5">
+              {visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} markedForReview={reviewIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={(id) => setReviewIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} reducedMotion={reducedMotion} />)}
+            </div> : <div className="flex min-h-[360px] flex-col items-center justify-center text-center"><div className="flex h-16 w-16 items-center justify-center rounded-[24px] bg-white text-[#A5B69F] shadow-sm"><Images size={28} /></div><h2 className="mt-4 text-lg font-black text-[#505761]">Nothing here just yet</h2><p className="mt-1 max-w-xs text-xs font-semibold leading-5 text-[#A0A6AE]">This category doesn't contain any photos from the current scan.</p></div>}
           </div>
 
           <div className="absolute inset-x-0 bottom-0 z-20 border-t border-white/90 bg-white/90 px-5 py-4 shadow-[0_-8px_30px_rgba(40,45,55,.07)] backdrop-blur-xl sm:px-8">
