@@ -104,7 +104,7 @@ export default function StorogramTheater() {
         setActiveBucket(next.bucket);
         return current.concat(next.id);
       });
-    }, reducedMotion ? 180 : 500);
+    }, 500);
     return () => window.clearInterval(timer);
   }, [finished, replay, reducedMotion]);
 
@@ -135,7 +135,7 @@ export default function StorogramTheater() {
             </div>
             <div><div className="text-lg font-black tracking-[-.7px]">STOROGRAM</div><div className="text-[10px] font-extrabold tracking-[1.7px] text-[#A2A6AE]">YOUR MEMORIES, BEAUTIFULLY SORTED</div></div>
           </div>
-          <div className="flex items-center gap-2 self-start rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870] sm:self-auto"><ShieldCheck size={15} /> PRIVATE BY DESIGN</div>
+          <div className="flex items-center gap-2 self-start rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870] sm:self-auto"><ShieldCheck size={15} /> LOCAL-FIRST EXPERIENCE</div>
         </header>
 
         <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col pt-8 sm:pt-10">
@@ -189,7 +189,7 @@ export default function StorogramTheater() {
           </LayoutGroup>
         </section>
 
-        <footer className="mt-5 flex items-center justify-center gap-2 pb-2 text-[10px] font-bold text-[#A7ABB2]"><ShieldCheck size={13} className="text-[#83AE7D]" /> Your photos stay yours. Sorting happens right here on your device.</footer>
+        <footer className="mt-5 flex items-center justify-center gap-2 pb-2 text-[10px] font-bold text-[#A7ABB2]"><ShieldCheck size={13} className="text-[#83AE7D]" /> Demo photos are placeholders. Your real library will stay on your device.</footer>
       </div>
     </main>
   );
