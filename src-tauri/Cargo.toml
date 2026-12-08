@@ -1,0 +1,14 @@
+[package]
+name = "storogram"
+version = "0.1.0"
+description = "Private, local-first photo organizer"
+authors = ["STOROGRAM"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-dialog = "2"
