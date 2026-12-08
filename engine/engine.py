@@ -667,8 +667,8 @@ def copy_source_folder(source_value: str, destination_value: str, progress_every
         "failed": failed, "errors": errors,
     }
     emit(summary)
-    if failed and not copied and not skipped:
-        raise RuntimeError("No files could be backed up. Check the error log.")
+    if failed:
+        raise RuntimeError(f"{failed} photo file(s) could not be backed up. Successfully copied files are safe; retrying will skip identical copies.")
     return summary
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
