@@ -417,6 +417,7 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
     best_shot_paths = [str(photo.path) for photo in best_shots]
 
     return {
+        "source_root": str(root.resolve()),
         "total_processed": len(analysed),
         "total_found": total,
         "failed_count": len(failed),
@@ -462,6 +463,13 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
     with plan_file.open("r", encoding="utf-8") as handle:
         plan = json.load(handle)
 
+    source_root_value = plan.get("source_root")
+    if not isinstance(source_root_value, str) or not source_root_value:
+        raise ValueError("Sort plan is missing its trusted source folder. Please scan the folder again.")
+    source_root = Path(source_root_value).expanduser().resolve(strict=True)
+    if not source_root.is_dir():
+        raise ValueError("The original source folder is no longer available.")
+
     buckets = plan.get("buckets")
     if not isinstance(buckets, dict):
         raise ValueError("Sort plan is missing its buckets object.")
@@ -470,7 +478,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         years = buckets.get("years")
         if not isinstance(years, dict):
             raise ValueError("Sort plan does not contain valid year folders.")
-        destination_root = Path(destination_base_dir).expanduser().resolve()
+        destination_root = Path(destination_base_dir).expanduser().resolve(strict=True)
+        if not destination_root.is_dir():
+            raise ValueError("The selected destination is not a folder.")
+        if destination_root == source_root or destination_root.is_relative_to(source_root) or source_root.is_relative_to(destination_root):
+            raise ValueError("Choose a destination folder separate from (and outside) the original photo folder.")
         destination_root.mkdir(parents=True, exist_ok=True)
         jobs = []
         for year, paths in sorted(years.items(), reverse=True):
@@ -493,6 +505,8 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 source = raw_source.resolve(strict=True)
                 if not source.is_file():
                     raise ValueError("Source is not a regular file.")
+                if not source.is_relative_to(source_root):
+                    raise ValueError("Source path is outside the original scanned folder.")
                 year_dir = destination_root / year
                 if year_dir.is_symlink():
                     raise ValueError("Year destination is a symbolic link.")
@@ -549,6 +563,8 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 skipped += 1
             elif not source.is_file():
                 raise ValueError("Duplicate is not a regular file.")
+            elif not source.is_relative_to(source_root):
+                raise ValueError("Duplicate path is outside the original scanned folder.")
             else:
                 seen.add(str(source))
                 send2trash(str(source))
