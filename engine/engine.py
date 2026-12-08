@@ -639,7 +639,7 @@ def copy_source_folder(source_value: str, destination_value: str, progress_every
             source_hash = sha256_file(src)
             target = base_target
             suffix_index = 1
-            while target.exists():
+            while target.exists() or target.is_symlink():
                 if target.is_file() and not target.is_symlink() and sha256_file(target) == source_hash:
                     skipped += 1
                     break
