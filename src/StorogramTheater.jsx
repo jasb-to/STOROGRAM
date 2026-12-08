@@ -41,7 +41,7 @@ function Photo({ photo, compact = false, reducedMotion }) {
     <motion.div layoutId={"memory-" + photo.id} layout transition={reducedMotion ? { duration: 0 } : spring}
       className={compact ? "h-10 w-10 shrink-0 overflow-hidden rounded-lg border-2 border-white shadow-md sm:h-11 sm:w-11" : "absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]"}
       style={!compact ? { left: photo.left + "%", top: photo.top + "%", rotate: photo.tilt } : undefined}>
-      <img src={photo.src} alt="" draggable="false" loading="lazy" className="h-full w-full select-none object-cover" />
+      <img src={photo.src} alt="" draggable="false" loading="eager" decoding="async" className="h-full w-full select-none object-cover" />
     </motion.div>
   );
 }
@@ -75,6 +75,8 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
   const [scan, setScan] = useState({ processed: 0, total: 0, percent: 0 });
   const [error, setError] = useState("");
   const [folderName, setFolderName] = useState("");
+  const [selectedSource, setSelectedSource] = useState(mode === "rescan" ? initialFolder : "");
+  const [selectedDestination, setSelectedDestination] = useState(defaultBackupDestination);
   const [planSummary, setPlanSummary] = useState(null);
   const [analysisPlan, setAnalysisPlan] = useState(null);
   const [runKey, setRunKey] = useState(0);
@@ -148,26 +150,29 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
     return () => window.clearTimeout(timer);
   }, [sortedIds, pendingPhotos.length, phase, reducedMotion]);
 
+  const chooseSourceFolder = useCallback(async () => {
+    setError("");
+    try {
+      const selected = await openDialog({ directory: true, multiple: false, title: "Step 1 — Choose the folder that ALREADY contains your photos" });
+      if (selected && !Array.isArray(selected)) setSelectedSource(selected);
+    } catch (pickerError) { setError("Could not open the photo folder picker: " + String(pickerError)); }
+  }, []);
+
+  const chooseBackupFolder = useCallback(async () => {
+    setError("");
+    try {
+      const selected = await openDialog({ directory: true, multiple: false, title: "Step 2 — Choose where STOROGRAM should SAVE A COPY" });
+      if (selected && !Array.isArray(selected)) setSelectedDestination(selected);
+    } catch (pickerError) { setError("Could not open the backup folder picker: " + String(pickerError)); }
+  }, []);
+
   const selectFolder = useCallback(async () => {
     setError("");
-    let source = initialFolder;
-    let destination = defaultBackupDestination;
-    try {
-      if (mode !== "rescan" || !source) {
-        source = await openDialog({ directory: true, multiple: false, title: "Choose the folder containing your photos" });
-        if (!source || Array.isArray(source)) return;
-      }
-      if (mode !== "rescan") {
-        if (!destination) {
-          destination = await openDialog({ directory: true, multiple: false, title: "Choose where STOROGRAM should back up your photos" });
-          if (!destination || Array.isArray(destination)) return;
-        }
-      }
-    } catch (error) {
-      setError("The folder picker could not be opened: " + String(error));
-      setPhase("error");
-      return;
-    }
+    const source = mode === "rescan" ? (initialFolder || selectedSource) : selectedSource;
+    const destination = selectedDestination || defaultBackupDestination;
+    if (mode !== "rescan" && !source) { setError("First choose the folder that contains your existing photos."); return; }
+    if (mode !== "rescan" && !destination) { setError("Next choose where STOROGRAM should save your backup copy."); return; }
+    if (mode !== "rescan" && source === destination) { setError("Please choose two different folders: one for your existing photos and another for the backup copy."); return; }
     const labelPath = mode === "rescan" ? source : destination;
     setFolderName(labelPath.split(/[\\/]/).filter(Boolean).pop() || labelPath);
     setPendingPhotos([]); setSortedIds([]); setPlanSummary(null); setAnalysisPlan(null);
@@ -176,7 +181,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
       if (mode === "rescan") await invoke("analyze_photos", { folderPath: source });
       else await invoke("import_and_analyze", { sourceFolder: source, destinationFolder: destination });
     } catch (invokeError) { setError(String(invokeError)); setPhase("error"); }
-  }, [mode, initialFolder, defaultBackupDestination]);
+  }, [mode, initialFolder, defaultBackupDestination, selectedSource, selectedDestination]);
 
   const autoRescanStarted = useRef(false);
   useEffect(() => {
@@ -195,7 +200,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
     <main className="min-h-screen overflow-hidden bg-[#F5F5F7] px-4 pb-8 pt-5 font-nunito text-[#30333B] sm:px-7 sm:pt-8 lg:px-12">
       <div className="mx-auto flex min-h-[calc(100vh-52px)] w-full max-w-[1440px] flex-col">
         <header className="flex flex-col gap-5 border-b border-[#E8E9EC] pb-6 sm:flex-row sm:items-center sm:justify-between sm:pb-7">
-          <div className="flex items-center gap-3"><div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-soft"><Images size={24} /><Sparkles className="absolute -right-1 -top-1 text-[#E9B94F]" size={15} fill="#E9B94F" /></div><div><div className="text-lg font-black tracking-[-.7px]">STOROGRAM</div><div className="text-[10px] font-extrabold tracking-[1.7px] text-[#A2A6AE]">YOUR MEMORIES, BEAUTIFULLY SORTED</div></div></div>
+          <button type="button" onClick={onBack} aria-label="Go to STOROGRAM home" title="Go to Home" className="flex items-center gap-3 rounded-2xl text-left transition hover:opacity-75 focus:outline-none focus:ring-2 focus:ring-[#78A875]"><div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-soft"><Images size={24} /><Sparkles className="absolute -right-1 -top-1 text-[#E9B94F]" size={15} fill="#E9B94F" /></div><div><div className="text-lg font-black tracking-[-.7px]">STOROGRAM</div><div className="text-[10px] font-extrabold tracking-[1.7px] text-[#A2A6AE]">YOUR MEMORIES, BEAUTIFULLY SORTED</div><div className="text-[9px] font-bold text-[#78A875]">Click to go Home</div></div></button>
           <div className="flex items-center gap-2 self-start sm:self-auto">{onBack && phase !== "scanning" && phase !== "sorting" && <button type="button" onClick={onBack} className="rounded-xl border border-white bg-white px-3 py-2 text-xs font-extrabold text-[#858D95] shadow-sm">Back to Home</button>}<div className="flex items-center gap-2 rounded-full border border-[#E5E8E3] bg-white/75 px-3.5 py-2 text-[11px] font-extrabold text-[#6F9870]"><ShieldCheck size={15} /> PHOTOS STAY ON YOUR DEVICE</div></div>
         </header>
 
@@ -206,7 +211,31 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
             <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{phase === "idle" ? (mode === "rescan" ? "Refresh the photos already in your backup folder." : "Choose your photo folder and a safe place for its backup.") : phase === "scanning" ? (scan.stage === "backup_copy" ? "Backing up " : "Scanning ") + scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos" + (folderName ? " in " + folderName : "") + "…" : phase === "sorting" ? "Watch your own photos find their perfect place." : phase === "error" ? error : "Your originals have not been moved, renamed or deleted."}</p>
           </div>
 
-          {phase === "idle" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[32px] border border-white bg-white/85 px-6 py-9 text-center shadow-soft sm:px-10"><div className="mb-4 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /></div><h2 className="text-xl font-black text-[#3D424A]">{mode === "rescan" ? "Ready to refresh your library?" : "Ready for a little photo magic?"}</h2><p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">{mode === "rescan" ? "STOROGRAM will rescan your saved backup folder and update your library." : "Choose a source folder and a backup destination. STOROGRAM copies your photos first, then analyses the backup. Your source files remain untouched."}</p><button type="button" onClick={selectFolder} className="mt-7 inline-flex min-h-16 w-full max-w-sm items-center justify-center gap-3 rounded-2xl bg-[#78A875] px-7 py-4 text-base font-extrabold text-white shadow-[0_12px_24px_rgba(95,145,91,.25)] transition hover:-translate-y-0.5 hover:bg-[#679765] focus:outline-none focus:ring-4 focus:ring-[#78A875]/20"><FolderOpen size={22} /> {mode === "rescan" ? "Rescan Current Library" : "Import & Back Up Photos"} <ChevronRight size={19} /></button><p className="mt-4 text-[10px] font-bold text-[#A7ABB2]">Your source photos are never moved, renamed or deleted.</p></div>}
+          {phase === "idle" && <div className="mx-auto mb-7 w-full max-w-2xl rounded-[32px] border border-white bg-white/90 px-5 py-7 shadow-soft sm:px-8 sm:py-9">
+            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[24px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={34} /></div>
+            <h2 className="text-center text-xl font-black text-[#3D424A]">{mode === "rescan" ? "Ready to refresh your library?" : "First, let's find your photos."}</h2>
+            {mode === "rescan" ? <><p className="mt-2 text-center text-sm font-semibold leading-6 text-[#969CA4]">STOROGRAM will look through the photo backup already saved on this computer. It won't copy your photos again.</p><button type="button" onClick={selectFolder} className="mt-6 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-4 text-sm font-extrabold text-white">Rescan My Photo Library <ChevronRight size={18}/></button></> :
+            <>
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-[#E7ECE4] bg-[#F8FAF6] p-4">
+                  <div className="text-[10px] font-black tracking-wide text-[#79A174]">STEP 1 · YOUR EXISTING PHOTOS</div>
+                  <h3 className="mt-2 text-sm font-black text-[#424A43]">Where are your photos now?</h3>
+                  <p className="mt-1 min-h-12 text-xs font-semibold leading-5 text-[#929B90]">Choose the folder that already contains the photos you want STOROGRAM to organise. This is your original photo folder.</p>
+                  <button type="button" onClick={chooseSourceFolder} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-[#648F62] shadow-sm"><FolderOpen size={15}/> {selectedSource ? "Change Photo Folder" : "Find My Photos"}</button>
+                  <p className="mt-2 break-all text-[10px] font-bold leading-4 text-[#879184]">{selectedSource || "No photo folder chosen yet"}</p>
+                </div>
+                <div className="rounded-2xl border border-[#E7ECE4] bg-[#F8FAF6] p-4">
+                  <div className="text-[10px] font-black tracking-wide text-[#79A174]">STEP 2 · YOUR SAFE COPY</div>
+                  <h3 className="mt-2 text-sm font-black text-[#424A43]">Where should we save a copy?</h3>
+                  <p className="mt-1 min-h-12 text-xs font-semibold leading-5 text-[#929B90]">Choose a different folder with enough free space. STOROGRAM copies your photos here before it organises them.</p>
+                  <button type="button" onClick={chooseBackupFolder} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-[#648F62] shadow-sm"><HardDrive size={15}/> {selectedDestination ? "Change Save Location" : "Choose Where to Save"}</button>
+                  <p className="mt-2 break-all text-[10px] font-bold leading-4 text-[#879184]">{selectedDestination || "No save location chosen yet"}</p>
+                </div>
+              </div>
+              <div className="mt-4 rounded-2xl bg-[#F0F7EC] px-4 py-3 text-center text-xs font-bold leading-5 text-[#71866D]">Don't worry — your original photos stay exactly where they are. STOROGRAM works with the safe copy.</div>
+              <button type="button" disabled={!selectedSource || !selectedDestination || selectedSource === selectedDestination} onClick={selectFolder} className="mt-5 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-4 text-sm font-extrabold text-white shadow-lg transition hover:bg-[#679765] disabled:cursor-not-allowed disabled:bg-[#B8C8B5]">Copy My Photos & Get Started <ChevronRight size={18}/></button>
+            </>}
+          </div>}
 
           {phase === "error" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[28px] border border-[#F0DEDA] bg-white px-6 py-7 text-center shadow-soft"><AlertCircle size={30} className="text-[#C77D6D]" /><p className="mt-3 max-w-md text-sm font-semibold leading-6 text-[#8D7773]">{error}</p><button type="button" onClick={selectFolder} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-[#679765]"><FolderOpen size={17} /> Choose a folder</button></div>}
 
@@ -217,7 +246,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
                 <AnimatePresence mode="wait">
                   {phase !== "complete" ? <motion.div key="pile" initial={reducedMotion ? false : { opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .94, y: -12 }} className="relative h-[250px] w-full max-w-[660px] overflow-hidden rounded-[32px] border border-white/90 bg-white/45 shadow-[inset_0_2px_20px_rgba(80,90,100,.035)] sm:h-[300px] md:h-[330px]">
                     <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-full border border-white bg-white/85 px-3 py-1.5 text-[10px] font-extrabold text-[#858B95] shadow-sm backdrop-blur"><Images size={13} className="text-[#80A97A]" />{phase === "scanning" ? "PHOTO FOLDER" : "UNSORTED PILE"}<span className="rounded-full bg-[#F0F2EF] px-2 py-0.5 text-[#69736A]">{phase === "scanning" ? scan.total.toLocaleString() : unsorted.length.toLocaleString()}</span></div>
-                    {phase === "scanning" ? <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8DA58B]"><LoaderCircle size={34} className="animate-spin" /><span className="mt-3 text-xs font-bold text-[#969CA4]">Reading your photo details locally…</span></div> : unsorted.slice(0, 90).map((photo, index) => <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: 100 - index }}><img src={photo.src} alt="" draggable="false" loading="lazy" className="h-full w-full select-none object-cover" /></motion.div>)}
+                    {phase === "scanning" ? <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8DA58B]"><LoaderCircle size={34} className="animate-spin" /><span className="mt-3 text-xs font-bold text-[#969CA4]">Reading your photo details locally…</span></div> : unsorted.slice(0, 90).map((photo, index) => <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: 100 - index }}><img src={photo.src} alt="" draggable="false" loading="eager" decoding="async" className="h-full w-full select-none object-cover" /></motion.div>)}
                     {phase === "sorting" && <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex justify-center"><span className="rounded-full bg-white/80 px-3 py-1.5 text-[10px] font-bold text-[#969CA4] shadow-sm backdrop-blur">Your original photos are staying safely in place</span></div>}
                   </motion.div> : <motion.div key="complete" initial={reducedMotion ? false : { opacity: 0, scale: .9, y: 18 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={spring} className="flex w-full max-w-[660px] flex-col items-center rounded-[32px] border border-white bg-white px-6 py-10 text-center shadow-soft sm:px-10 sm:py-12"><div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><FolderHeart size={38} /><Sparkles className="absolute right-0 top-0 text-[#E7B84D]" size={19} fill="#E7B84D" /></div><h2 className="text-2xl font-black tracking-[-.8px] sm:text-3xl">Your memories are organized.</h2><p className="mt-2 max-w-md text-sm font-semibold leading-6 text-[#969CA4]">{(planSummary?.totalProcessed ?? pendingPhotos.length).toLocaleString()} photos analysed. {planSummary?.failed ? planSummary.failed + " files could not be read. " : ""}Your originals remain untouched.</p><button type="button" onClick={() => window.dispatchEvent(new CustomEvent("storogram:open-library", { detail: { photos: pendingPhotos, plan: analysisPlan } }))} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg transition hover:-translate-y-0.5 hover:bg-[#679765]">View Your Storogram Library <ChevronRight size={17} /></button><button type="button" onClick={restartAnimation} className="mt-4 inline-flex items-center gap-2 text-xs font-bold text-[#9AA0A8] transition hover:text-[#648F62]"><RotateCcw size={13} /> Replay the sorting preview</button></motion.div>}
                 </AnimatePresence>
