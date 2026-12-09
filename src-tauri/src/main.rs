@@ -163,8 +163,10 @@ fn run_file_actions(
     app: AppHandle,
     action_type: String,
     destination: String,
+    selected_paths: Vec<String>,
+    trip_name: String,
 ) -> Result<Value, String> {
-    if action_type != "move_years" && action_type != "trash_duplicates" {
+    if action_type != "move_years" && action_type != "trash_duplicates" && action_type != "move_selected_to_trip" {
         return Err("Unsupported file action.".into());
     }
 
@@ -206,6 +208,11 @@ fn run_file_actions(
         .arg("--progress-every").arg("10");
     if action_type == "move_years" {
         command.arg("--destination").arg(&destination_path);
+    } else if action_type == "move_selected_to_trip" {
+        command.arg("--trip-name").arg(&trip_name);
+        for selected_path in selected_paths {
+            command.arg("--selected-path").arg(selected_path);
+        }
     }
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn()
@@ -272,7 +279,9 @@ fn run_file_actions(
     }
     if let Some(object) = summary.as_object_mut() {
         object.insert("action_type".into(), Value::String(action_type.clone()));
-        object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
+        if action_type == "move_years" {
+            object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
+        }
     }
     if action_type == "move_years" {
         if let Some(moved) = summary.get("moved").and_then(Value::as_u64) {
@@ -354,8 +363,10 @@ async fn execute_file_actions(
     app: AppHandle,
     action_type: String,
     destination: String,
+    selected_paths: Vec<String>,
+    trip_name: String,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, destination))
+    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, destination, selected_paths, trip_name))
         .await
         .map_err(|e| format!("File action task failed: {e}"))?
 }
