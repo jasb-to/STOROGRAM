@@ -556,9 +556,20 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         moved_files = []
         errors = []
         undo_file = Path(undo_log_path).expanduser() if undo_log_path else plan_file.with_name("undo_log.json")
-        undo_entries = []
-        # Start a fresh, durable undo record for this latest sort operation.
-        atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": []})
+        # Keep earlier moves in the same undo chain. This matters when a user
+        # creates a Trip Folder first and organises the year folders afterwards.
+        if undo_file.is_file():
+            try:
+                with undo_file.open("r", encoding="utf-8") as handle:
+                    existing_undo = json.load(handle)
+                undo_entries = list(existing_undo.get("moves", [])) if isinstance(existing_undo.get("moves"), list) else []
+                created_at = existing_undo.get("created_at") or datetime.now().isoformat()
+            except Exception:
+                raise ValueError("The existing undo history could not be read. No photos were moved.")
+        else:
+            undo_entries = []
+            created_at = datetime.now().isoformat()
+        atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
         for index, (year, raw_source) in enumerate(jobs, start=1):
             try:
                 if raw_source.is_symlink():
@@ -581,12 +592,12 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     target_dir.mkdir(parents=True, exist_ok=True)
                     target = collision_safe_path(target_dir, source)
                     undo_entries.append({"original_path": str(source), "moved_path": str(target)})
-                    atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
+                    atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
                     try:
                         shutil.move(str(source), str(target))
                     except Exception:
                         undo_entries.pop()
-                        atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
+                        atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
                         raise
                     moved_files.append({"source": str(source), "destination": str(target), "year": year})
                     moved += 1
@@ -605,17 +616,23 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     "percent": round(index / total * 100, 2) if total else 100,
                 })
         if moved_files:
-            path_mapping = {item["source"]: item["destination"] for item in moved_files}
+            path_mapping = {
+                str(Path(item["source"]).expanduser().resolve(strict=False)): item["destination"]
+                for item in moved_files
+            }
+            def mapped_path(raw_path):
+                key = str(Path(raw_path).expanduser().resolve(strict=False))
+                return path_mapping.get(key, raw_path)
             for year, paths in list(years.items()):
-                years[year] = [path_mapping.get(path, path) for path in paths]
+                years[year] = [mapped_path(path) for path in paths]
             for key in ("best_shots", "duplicates", "screenshots"):
                 if isinstance(buckets.get(key), list):
-                    buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+                    buckets[key] = [mapped_path(path) for path in buckets[key]]
             records = plan.get("photo_records", {})
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
-                    new_path = path_mapping.get(old_path, old_path)
+                    new_path = mapped_path(old_path)
                     if isinstance(record, dict):
                         record["path"] = new_path
                     remapped_records[new_path] = record
@@ -663,15 +680,25 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             if not source.is_file():
                 raise ValueError("A selected library photo is no longer available as a regular file.")
             record = records.get(raw_path, {}) if isinstance(records, dict) else {}
+            normalized_raw = str(raw_source.resolve(strict=False))
             year = allowed.get(raw_path)
+            if not year:
+                year = next((bucket_year for bucket_year, bucket_paths in years.items()
+                             if isinstance(bucket_paths, list) and any(
+                                 isinstance(item, str) and str(Path(item).expanduser().resolve(strict=False)) == normalized_raw
+                                 for item in bucket_paths
+                             )), None)
             if not year and isinstance(record, dict):
                 candidate_year = str(record.get("year") or "")
                 if len(candidate_year) == 4 and candidate_year.isdigit():
                     year = candidate_year
-                elif record.get("exif_date"):
-                    candidate_year = str(record.get("exif_date"))[:4]
-                    if len(candidate_year) == 4 and candidate_year.isdigit():
-                        year = candidate_year
+            if not year:
+                year = next((parent.name for parent in (source.parent, *source.parent.parents)
+                             if len(parent.name) == 4 and parent.name.isdigit()), None)
+            if not year and isinstance(record, dict) and record.get("exif_date"):
+                candidate_year = str(record.get("exif_date"))[:4]
+                if len(candidate_year) == 4 and candidate_year.isdigit():
+                    year = candidate_year
             if not year:
                 year = str(datetime.fromtimestamp(source.stat().st_mtime).year)
             resolved_jobs.append((year, source))
@@ -742,20 +769,28 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                       "percent": round(index / total * 100, 2) if total else 100})
 
         if moved_files:
-            path_mapping = {item["source"]: item["destination"] for item in moved_files}
+            path_mapping = {
+                str(Path(item["source"]).expanduser().resolve(strict=False)): item["destination"]
+                for item in moved_files
+            }
+            selected_normalized = set(path_mapping)
+            def trip_mapped_path(raw_path):
+                key = str(Path(raw_path).expanduser().resolve(strict=False))
+                return path_mapping.get(key, raw_path)
             for year, paths in list(years.items()):
-                years[year] = [path for path in paths if path not in path_mapping]
+                years[year] = [path for path in paths
+                               if str(Path(path).expanduser().resolve(strict=False)) not in selected_normalized]
             years.setdefault(destination_year, [])
             years[destination_year] = list(dict.fromkeys(
                 years[destination_year] + [item["destination"] for item in moved_files]
             ))
             for key in ("best_shots", "duplicates", "screenshots"):
                 if isinstance(buckets.get(key), list):
-                    buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+                    buckets[key] = [trip_mapped_path(path) for path in buckets[key]]
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
-                    new_path = path_mapping.get(old_path, old_path)
+                    new_path = trip_mapped_path(old_path)
                     if isinstance(record, dict):
                         record["path"] = new_path
                     remapped_records[new_path] = record
