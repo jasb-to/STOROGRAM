@@ -206,8 +206,7 @@ fn run_file_actions(
 
     let mut command = engine_command(&app)?;
     let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
-    command.arg(&engine)
-        .arg("--action").arg(&action_type)
+    command.arg("--action").arg(&action_type)
         .arg("--plan").arg(&plan)
         .arg("--undo-log").arg(&undo_log)
         .arg("--progress-every").arg("10");
@@ -590,6 +589,45 @@ fn refresh_photo_preview(app: AppHandle, path: String) -> Result<String, String>
     Ok(preview_file.to_string_lossy().into_owned())
 }
 
+fn run_relink_library_paths(app: AppHandle, folder_path: String) -> Result<Value, String> {
+    let search_root = PathBuf::from(folder_path.trim()).canonicalize()
+        .map_err(|e| format!("Could not open the selected photo folder: {e}"))?;
+    if !search_root.is_dir() { return Err("Choose a folder containing your photo backups.".into()); }
+    let plan_path = library_file(&app)?;
+    if !plan_path.is_file() { return Err("There is no saved photo library to repair.".into()); }
+    let output = engine_command(&app)?
+        .arg("--relink-library").arg(&plan_path)
+        .arg("--search-root").arg(&search_root)
+        .output().map_err(|e| format!("Could not start the photo recovery scan: {e}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if detail.is_empty() { "The photo recovery scan failed.".into() } else { detail });
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().find(|line| line.contains("\"remaining_missing\""))
+        .ok_or("The photo recovery scan did not return a library update.")?;
+    let event: Value = serde_json::from_str(line).map_err(|e| format!("Invalid photo recovery result: {e}"))?;
+    let plan = event.get("plan").cloned().ok_or("The photo recovery result did not contain the updated library.")?;
+    for path in collect_photo_paths(&plan) {
+        if path.is_file() {
+            app.asset_protocol_scope().allow_file(path)
+                .map_err(|e| format!("Could not grant image access after recovery: {e}"))?;
+        }
+    }
+    Ok(serde_json::json!({
+        "plan": plan,
+        "relinked": event.get("relinked").and_then(Value::as_u64).unwrap_or(0),
+        "remaining_missing": event.get("remaining_missing").and_then(Value::as_u64).unwrap_or(0),
+        "ambiguous": event.get("ambiguous").and_then(Value::as_u64).unwrap_or(0)
+    }))
+}
+
+#[tauri::command]
+async fn relink_library_paths(app: AppHandle, folder_path: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_relink_library_paths(app, folder_path))
+        .await.map_err(|e| format!("Photo recovery task failed: {e}"))?
+}
+
 #[tauri::command]
 fn save_library(app: AppHandle, mut plan: Value) -> Result<Value, String> {
     let path = library_file(&app)?;
@@ -664,7 +702,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, undo_last_sort, load_library, refresh_photo_preview, save_library, set_backup_destination, import_and_analyze])
+        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, undo_last_sort, load_library, refresh_photo_preview, relink_library_paths, save_library, set_backup_destination, import_and_analyze])
         .run(tauri::generate_context!())
         .expect("error while running STOROGRAM");
 }
