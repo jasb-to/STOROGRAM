@@ -563,9 +563,28 @@ fn refresh_photo_preview(app: AppHandle, path: String) -> Result<String, String>
     if !file.is_file() {
         return Err("The photo file is no longer present at its saved library location.".into());
     }
-    app.asset_protocol_scope().allow_file(file.clone())
-        .map_err(|e| format!("Could not grant preview access to this photo: {e}"))?;
-    Ok(file.to_string_lossy().into_owned())
+    let preview_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("previews");
+    fs::create_dir_all(&preview_dir).map_err(|e| format!("Could not create preview cache: {e}"))?;
+    let output = engine_command(&app)?
+        .arg("--make-preview").arg(&file)
+        .arg("--preview-dir").arg(&preview_dir)
+        .output().map_err(|e| format!("Could not start the photo preview engine: {e}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if detail.is_empty() { "The photo engine could not decode this image.".into() } else { detail });
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let event_line = stdout.lines().find(|line| line.contains("preview_path"))
+        .ok_or("The photo engine did not return a preview path.")?;
+    let event: Value = serde_json::from_str(event_line).map_err(|e| format!("Invalid preview response: {e}"))?;
+    let preview = event.get("preview_path").and_then(Value::as_str)
+        .ok_or("The photo engine did not return a preview path.")?;
+    let preview_file = PathBuf::from(preview).canonicalize()
+        .map_err(|e| format!("The generated preview could not be opened: {e}"))?;
+    if !preview_file.is_file() { return Err("The generated photo preview is missing.".into()); }
+    app.asset_protocol_scope().allow_file(preview_file.clone())
+        .map_err(|e| format!("Could not grant access to the generated preview: {e}"))?;
+    Ok(preview_file.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
