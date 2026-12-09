@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { ArrowRight, FolderOpen, Images, Settings, ShieldCheck, Sparkles, HardDrive, RefreshCw, X, CalendarDays, Heart } from "lucide-react";
+import { ArrowRight, FolderOpen, Images, Settings, ShieldCheck, Sparkles, HardDrive, RefreshCw, X, CalendarDays } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 function anniversaryDate(now, yearsAgo) {
