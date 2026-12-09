@@ -378,6 +378,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
               </button>
             </div>
           </div>
+          </div>
         </section>
       </div>
       <ConfirmModal config={modal} onClose={() => setModal(null)} onConfirm={confirmAction} busy={!!actionProgress} />
