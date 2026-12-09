@@ -564,7 +564,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 else:
                     if not source.is_relative_to(source_root):
                         raise ValueError("Source path is outside the original scanned folder.")
-                    target = collision_safe_path(year_dir, source)
+                    source_year_dir = next((parent for parent in (source.parent, *source.parent.parents) if parent.name == year), None)
+                    relative_path = source.relative_to(source_year_dir) if source_year_dir else Path(source.name)
+                    target_dir = year_dir / relative_path.parent
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    target = collision_safe_path(target_dir, source)
                     undo_entries.append({"original_path": str(source), "moved_path": str(target)})
                     atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
                     try:
