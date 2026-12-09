@@ -441,12 +441,17 @@ fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
     if let Some(root) = incoming.get("source_root").and_then(Value::as_str) {
         if !roots.iter().any(|v| v.as_str() == Some(root)) { roots.push(Value::String(root.to_owned())); }
     }
+    let mut photo_records = merged.get("photo_records").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(records) = incoming.get("photo_records").and_then(Value::as_object) {
+        for (path, record) in records { photo_records.insert(path.clone(), record.clone()); }
+    }
     if let Some(object) = merged.as_object_mut() {
         for (key, value) in incoming.as_object().unwrap() {
-            if key != "buckets" && key != "_settings" && key != "_library" && key != "_plan_path" {
+            if key != "buckets" && key != "photo_records" && key != "_settings" && key != "_library" && key != "_plan_path" {
                 object.insert(key.clone(), value.clone());
             }
         }
+        object.insert("photo_records".into(), Value::Object(photo_records));
         object.insert("buckets".into(), Value::Object(buckets));
         object.insert("_settings".into(), Value::Object(settings));
         object.insert("_library".into(), serde_json::json!({
@@ -492,7 +497,11 @@ fn load_library(app: AppHandle) -> Result<Option<Value>, String> {
     if let Some(object) = value.as_object_mut() {
         object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
         let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
-        object.insert("_undo_available".into(), Value::Bool(undo_log.is_file()));
+        let undo_available = fs::read_to_string(&undo_log).ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.get("moves").and_then(Value::as_array).map(|moves| !moves.is_empty()))
+            .unwrap_or(false);
+        object.insert("_undo_available".into(), Value::Bool(undo_available));
     }
     for photo in collect_photo_paths(&value) {
         if photo.is_file() {
