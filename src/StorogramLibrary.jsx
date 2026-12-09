@@ -112,11 +112,12 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
   const trashed = Number(result.trashed) || 0;
   const failed = Number(result.failed) || 0;
   const isMove = result.action_type === "move_years";
+  const isUndo = result.action_type === "undo_sort";
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#252B32]/40 p-4 backdrop-blur-sm">
     <motion.div initial={{ opacity: 0, y: 18, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="w-full max-w-lg rounded-[32px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
       <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[24px] bg-[#F0F7EC] text-[#78A875]"><ShieldCheck size={34} /></div>
-      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
-      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
+      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isUndo ? "Your photos are back where they started." : isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
+      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isUndo ? Number(result.restored || 0).toLocaleString() + " photos were restored to their original locations." : isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
       {(Number(result.skipped) > 0 || failed > 0) && <p className="mt-3 rounded-2xl bg-[#FFF6ED] px-4 py-3 text-xs font-bold leading-5 text-[#A47D57]">{Number(result.skipped) || 0} skipped · {failed} failed. {failed ? "Some files could not be processed; check the application log." : "Files that were already missing were skipped."}</p>}
       {openingError && <p className="mt-3 text-xs font-bold text-[#B56E61]">{openingError}</p>}
       <div className="mt-7 flex flex-col gap-2">
