@@ -607,11 +607,14 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         if moved_files:
             path_mapping = {item["source"]: item["destination"] for item in moved_files}
             for year, paths in list(years.items()):
-                years[year] = [path_mapping.get(path, path) for path in paths]
+                years[year] = [path for path in paths if path not in path_mapping]
+            years.setdefault(destination_year, [])
+            years[destination_year] = list(dict.fromkeys(
+                years[destination_year] + [item["destination"] for item in moved_files]
+            ))
             for key in ("best_shots", "duplicates", "screenshots"):
                 if isinstance(buckets.get(key), list):
                     buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
-            records = plan.get("photo_records", {})
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
@@ -647,24 +650,42 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             for path in paths:
                 if isinstance(path, str):
                     allowed[path] = year
+        records = plan.get("photo_records", {}) if isinstance(plan.get("photo_records"), dict) else {}
         unique_paths = list(dict.fromkeys(str(path) for path in selected_paths if isinstance(path, str) and path))
         if len(unique_paths) != len(selected_paths):
             raise ValueError("The selected photo list contains invalid entries.")
-        jobs = []
+        resolved_jobs = []
         for raw_path in unique_paths:
-            year = allowed.get(raw_path)
-            if not year:
-                raise ValueError("A selected photo is not part of the saved year folders. Refresh the library and try again.")
             raw_source = Path(raw_path).expanduser()
-            if raw_source.is_symlink():
+            if raw_source.is_symlink() or raw_source.parent.is_symlink():
                 raise ValueError("Symbolic-link photos cannot be moved into a trip.")
-            if raw_source.parent.is_symlink():
-                raise ValueError("Photos inside symbolic-link folders cannot be moved into a trip.")
-            source = raw_source.resolve(strict=True)
+            try:
+                source = raw_source.resolve(strict=True)
+            except FileNotFoundError:
+                raise ValueError(f"Selected photo is missing and cannot be moved: {raw_source.name}")
             if not source.is_file():
                 raise ValueError("A selected library photo is no longer available as a regular file.")
-            jobs.append((year, source))
+            record = records.get(raw_path, {}) if isinstance(records, dict) else {}
+            year = allowed.get(raw_path)
+            if not year and isinstance(record, dict):
+                candidate_year = str(record.get("year") or "")
+                if len(candidate_year) == 4 and candidate_year.isdigit():
+                    year = candidate_year
+                elif record.get("exif_date"):
+                    candidate_year = str(record.get("exif_date"))[:4]
+                    if len(candidate_year) == 4 and candidate_year.isdigit():
+                        year = candidate_year
+            if not year:
+                year = str(datetime.fromtimestamp(source.stat().st_mtime).year)
+            resolved_jobs.append((year, source))
 
+        # All selected photos go into one trip folder under the year represented
+        # most often in the selection. Ties prefer the most recent year.
+        year_counts = defaultdict(int)
+        for year, _source in resolved_jobs:
+            year_counts[year] += 1
+        destination_year = sorted(year_counts, key=lambda year: (-year_counts[year], -int(year)))[0]
+        jobs = [(destination_year, source) for _year, source in resolved_jobs]
         total = len(jobs)
         emit({"type": "start", "stage": "move_selected_to_trip", "total": total})
         moved = skipped = failed = 0
@@ -832,7 +853,8 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
     records = plan.get("photo_records", {}) if isinstance(plan.get("photo_records"), dict) else {}
     missing = [path for path in all_paths if not Path(path).is_file()]
     if not missing:
-        return {"type": "complete", "relinked": 0, "remaining_missing": 0, "plan": plan}
+        return {"type": "complete", "relinked": 0, "remaining_missing": 0, "ambiguous": 0,
+                "summary": "Successfully relinked 0 photos. 0 photos are still missing.", "plan": plan}
 
     by_name_size = defaultdict(list)
     by_name = defaultdict(list)
@@ -858,8 +880,11 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
         if len(candidates) > 1:
             ambiguous += 1
             continue
+        # File size can legitimately change when users re-export, optimize, or
+        # restore a photo. If there is exactly one same-name candidate in the
+        # chosen search tree, it is a safe deterministic fallback.
         name_candidates = by_name.get(old.name.casefold(), [])
-        if expected_size is None and len(name_candidates) == 1:
+        if len(name_candidates) == 1:
             mapping[old_path] = name_candidates[0]
         elif len(name_candidates) > 1:
             ambiguous += 1
@@ -889,8 +914,9 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
         atomic_write_json(plan_file, plan)
 
     remaining = sum(1 for path in all_paths if not Path(mapping.get(path, path)).is_file())
+    summary = f"Successfully relinked {len(mapping)} photos. {remaining} photos are still missing."
     return {"type": "complete", "relinked": len(mapping), "remaining_missing": remaining,
-            "ambiguous": ambiguous, "plan": plan}
+            "ambiguous": ambiguous, "summary": summary, "plan": plan}
 
 
 def create_preview(source_value: str, preview_dir_value: str) -> dict:
