@@ -247,7 +247,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const tripSelectionReady = selectedVisiblePhotos.length > 0 && selectedVisiblePhotos.every((photo) => {
     const year = String(photo.year || "");
     const parentFolder = photo.path.split(/[\\/]/).slice(-2, -1)[0];
-    return /^\\d{4}$/.test(year) && parentFolder === year && (workingPlan?.buckets?.years?.[year] ?? []).includes(photo.path);
+    return /^\d{4}$/.test(year) && parentFolder === year && (workingPlan?.buckets?.years?.[year] ?? []).includes(photo.path);
   });
 
   const toggleSelected = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
