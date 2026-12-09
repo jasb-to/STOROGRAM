@@ -275,8 +275,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const selectedVisiblePhotos = visiblePhotos.filter((photo) => selectedIds.includes(photo.id));
   const tripSelectionReady = selectedVisiblePhotos.length > 0 && selectedVisiblePhotos.every((photo) => {
     const year = String(photo.year || "");
-    const parentFolder = photo.path.split(/[\\/]/).slice(-2, -1)[0];
-    return /^\d{4}$/.test(year) && parentFolder === year
+    return /^\\d{4}$/.test(year)
       && (workingPlan?.buckets?.years?.[year] ?? []).includes(photo.path);
   });
 
@@ -291,8 +290,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     if (!selectedPaths.length) return;
     setModal({
       action: "move_selected_to_trip",
-      title: "Create a trip folder?",
-      message: "Move " + selectedPaths.length.toLocaleString() + " selected photos into a named trip folder. Photos from different years will be placed inside their own matching year folders.",
+      title: "Create a trip subfolder?",
+      message: "Move " + selectedPaths.length.toLocaleString() + " selected library copies into a named trip subfolder. Photos from different years will be placed inside their own matching year folders. Your original source folder will not be changed.",
       selectedPaths,
       tripName: ""
     });
@@ -425,10 +424,10 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
 
           <div className="absolute inset-x-0 bottom-0 z-20 border-t border-white/90 bg-white/90 px-5 py-4 shadow-[0_-8px_30px_rgba(40,45,55,.07)] backdrop-blur-xl sm:px-8">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-              <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : selectedCount && !tripSelectionReady ? "First use Move Photos to Year Folders. Then select photos to create a trip subfolder." : category.startsWith("year:") ? "Select photos here. Once they are in their year folders, you can group them into a trip." : "Select photos, then create a trip subfolder such as 2025/Dubai."}</div></div>
+              <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : selectedCount && !tripSelectionReady ? "Select photos from your library to place them into a trip subfolder within their year." : category.startsWith("year:") ? "Select photos here to create a trip subfolder. STOROGRAM places them inside the matching year folder." : "Select photos, then create a trip subfolder such as 2025/Dubai."}</div></div>
               <div className="flex shrink-0 items-center gap-2">
                 {category !== "extras" && <button type="button" onClick={requestTripFolder} disabled={!tripSelectionReady}
-                  title={tripSelectionReady ? "Move selected library copies into a trip folder" : "First move photos into year folders, then select photos to create a trip subfolder"}
+                  title={tripSelectionReady ? "Move selected library copies into a trip folder" : "Select dated photos to create a trip subfolder inside their year folder"}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#DDE8D9] bg-white px-3 py-3 text-[11px] font-extrabold text-[#648F62] shadow-sm transition hover:bg-[#F5F9F2] disabled:cursor-not-allowed disabled:opacity-40 sm:px-4">
                   <Folder size={15} /><span>Create Trip Subfolder</span>
                 </button>}
