@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles } from "lucide-react";
+import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles, Undo2 } from "lucide-react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -39,13 +39,15 @@ function buildLibraryPhotos(photos = [], plan = {}) {
 
 function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, reducedMotion }) {
   const [loaded, setLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
   return (
-    <motion.article layout initial={reducedMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: .94 }} transition={reducedMotion ? { duration: 0 } : spring}
-      className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] transition-shadow hover:shadow-[0_12px_28px_rgba(48,55,65,.13)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
+    <article
+      className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
       <div className="relative overflow-hidden rounded-[15px] bg-[#ECEEF0]">
         {!loaded && <div className="absolute inset-0 min-h-32 animate-pulse bg-[#ECEEF0]" />}
-        <img src={photo.src} alt="" loading="lazy" draggable="false" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)}
-          className="block h-auto max-h-[520px] min-h-24 w-full select-none object-cover transition duration-500 group-hover:scale-[1.015]" />
+        <img src={photo.src} alt="" loading={photo.order < 8 ? "eager" : "lazy"} fetchPriority={photo.order < 4 ? "high" : "auto"} decoding="async" draggable="false" onLoad={() => { setLoaded(true); setImageFailed(false); }} onError={() => { setLoaded(true); setImageFailed(true); }}
+          className={"block h-auto max-h-[520px] min-h-24 w-full select-none object-cover " + (imageFailed ? "hidden" : "")} />
+        {imageFailed && <div className="flex min-h-36 flex-col items-center justify-center gap-2 bg-[#F3F4F1] px-3 text-center"><Images size={22} className="text-[#A7B0A2]"/><span className="text-[10px] font-extrabold text-[#8D9689]">Preview unavailable</span><span className="max-w-full break-all text-[9px] font-semibold text-[#A4AAA1]">{photo.path.split(/[\\/]/).pop()}</span></div>}
         <div className={"absolute inset-x-0 top-0 flex items-center justify-between p-2 transition-opacity " + (selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
           <button type="button" aria-label={selected ? "Deselect photo" : "Select photo"} onClick={() => onToggle(photo.id)}
             className={"flex h-8 w-8 items-center justify-center rounded-xl border shadow-sm backdrop-blur " + (selected ? "border-[#78A875] bg-[#78A875] text-white" : "border-white/90 bg-white/90 text-[#6F9870]")}>
@@ -59,7 +61,7 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
         <span className="truncate text-[10px] font-bold text-[#7F8790]" title={photo.path}>{photo.path.split(/[\\/]/).pop()}</span>
         {photo.year && <span className="shrink-0 rounded-full bg-[#EFF4ED] px-2 py-0.5 text-[9px] font-extrabold text-[#779673]">{photo.year}</span>}
       </div>
-    </motion.article>
+    </article>
   );
 }
 
@@ -110,11 +112,12 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
   const trashed = Number(result.trashed) || 0;
   const failed = Number(result.failed) || 0;
   const isMove = result.action_type === "move_years";
+  const isUndo = result.action_type === "undo_sort";
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#252B32]/40 p-4 backdrop-blur-sm">
     <motion.div initial={{ opacity: 0, y: 18, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="w-full max-w-lg rounded-[32px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
       <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[24px] bg-[#F0F7EC] text-[#78A875]"><ShieldCheck size={34} /></div>
-      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
-      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
+      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isUndo ? "Your photos are back where they started." : isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
+      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isUndo ? Number(result.restored || 0).toLocaleString() + " photos were restored to their original locations." : isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
       {(Number(result.skipped) > 0 || failed > 0) && <p className="mt-3 rounded-2xl bg-[#FFF6ED] px-4 py-3 text-xs font-bold leading-5 text-[#A47D57]">{Number(result.skipped) || 0} skipped · {failed} failed. {failed ? "Some files could not be processed; check the application log." : "Files that were already missing were skipped."}</p>}
       {openingError && <p className="mt-3 text-xs font-bold text-[#B56E61]">{openingError}</p>}
       <div className="mt-7 flex flex-col gap-2">
@@ -124,10 +127,14 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
     </motion.div>
   </div>;
 }
-export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
+export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPlanChange }) {
   const reducedMotion = useReducedMotion();
   const [workingPlan, setWorkingPlan] = useState(plan);
   const [workingPhotos, setWorkingPhotos] = useState(photos);
+  const planRef = useRef(plan);
+  const workingPhotosRef = useRef(photos);
+  planRef.current = workingPlan;
+  workingPhotosRef.current = workingPhotos;
   const libraryPhotos = useMemo(() => buildLibraryPhotos(workingPhotos, workingPlan), [workingPhotos, workingPlan]);
   const years = useMemo(() => Object.keys(workingPlan?.buckets?.years ?? {}).sort((a, b) => Number(b) - Number(a)), [workingPlan]);
   const [category, setCategory] = useState("all");
@@ -137,6 +144,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   const [actionProgress, setActionProgress] = useState(null);
   const [actionResult, setActionResult] = useState(null);
   const [openingError, setOpeningError] = useState("");
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState("");
 
 
   useEffect(() => {
@@ -146,32 +155,62 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
         const payload = event.payload ?? {};
         if (mounted && (payload.stage === "move_years" || payload.stage === "trash_duplicates")) setActionProgress(payload);
       });
-      unlistenComplete = await listen("action_complete", (event) => {
+      unlistenComplete = await listen("action_complete", async (event) => {
         if (!mounted) return;
         setActionProgress(null);
         setModal(null);
         const result = event.payload ?? {};
+        let nextPlan = planRef.current;
+        let nextPhotos = null;
         if (result.action_type === "move_years" && Array.isArray(result.moved_files)) {
           const movedMap = new Map(result.moved_files.map((item) => [item.source, item.destination]));
           const remap = (paths) => Array.isArray(paths) ? paths.map((path) => movedMap.get(path) ?? path) : paths;
-          setWorkingPlan((current) => ({ ...current, buckets: {
-            ...current.buckets,
-            years: Object.fromEntries(Object.entries(current.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
-            best_shots: remap(current.buckets?.best_shots),
-            screenshots: remap(current.buckets?.screenshots),
-            duplicates: remap(current.buckets?.duplicates)
-          }}));
-          setWorkingPhotos((current) => current.map((photo) => {
+          nextPlan = { ...nextPlan, buckets: {
+            ...nextPlan.buckets,
+            years: Object.fromEntries(Object.entries(nextPlan.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
+            best_shots: remap(nextPlan.buckets?.best_shots),
+            screenshots: remap(nextPlan.buckets?.screenshots),
+            duplicates: remap(nextPlan.buckets?.duplicates)
+          }};
+          const remappedRecords = {};
+          Object.entries(nextPlan.photo_records ?? {}).forEach(([path, record]) => {
+            const nextPath = movedMap.get(path) ?? path;
+            remappedRecords[nextPath] = { ...record, path: nextPath };
+          });
+          nextPlan.photo_records = remappedRecords;
+          nextPlan._undo_available = Number(result.moved) > 0;
+          nextPhotos = (workingPhotosRef.current ?? []).map((photo) => {
             const nextPath = movedMap.get(photo.path);
             return nextPath ? { ...photo, id: nextPath, path: nextPath, src: convertFileSrc(nextPath) } : photo;
-          }));
+          });
         } else if (result.action_type === "trash_duplicates" && Array.isArray(result.trashed_paths)) {
           const removed = new Set(result.trashed_paths);
-          setWorkingPlan((current) => ({ ...current, buckets: {
-            ...current.buckets,
-            duplicates: (current.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
-          }}));
-          setWorkingPhotos((current) => current.filter((photo) => !removed.has(photo.path)));
+          const removedBytes = (nextPlan.photo_records ? Array.from(removed).reduce((sum, path) => sum + (Number(nextPlan.photo_records[path]?.size_bytes) || 0), 0) : 0);
+          const remainingRecords = Object.fromEntries(Object.entries(nextPlan.photo_records ?? {}).filter(([path]) => !removed.has(path)));
+          nextPlan = { ...nextPlan, photo_records: remainingRecords, buckets: {
+            ...nextPlan.buckets,
+            duplicates: (nextPlan.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
+          }, duplicate_stats: {
+            ...(nextPlan.duplicate_stats ?? {}),
+            trashed_count: Number(nextPlan.duplicate_stats?.trashed_count || 0) + removed.size,
+            trashed_bytes: Number(nextPlan.duplicate_stats?.trashed_bytes || 0) + removedBytes
+          }};
+          nextPhotos = (workingPhotosRef.current ?? []).filter((photo) => !removed.has(photo.path));
+        }
+        planRef.current = nextPlan;
+        setWorkingPlan(nextPlan);
+        if (nextPhotos) {
+          workingPhotosRef.current = nextPhotos;
+          setWorkingPhotos(nextPhotos);
+        }
+        try {
+          const saved = await invoke("save_library", { plan: nextPlan });
+          planRef.current = saved;
+          setWorkingPlan(saved);
+          onPlanChange?.(saved);
+        } catch (error) {
+          console.error("Could not persist the updated photo library:", error);
+          setModal({ title: "Library update needs attention", message: "The file action finished, but STOROGRAM could not save the updated library index. " + String(error) });
         }
         setActionResult(result);
       });
@@ -221,10 +260,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   };
 
   const confirmAction = async () => {
-    if (!modal?.action || !workingPlan?._plan_path) {
-      setModal((current) => current ? { ...current, error: "The original sort_plan.json path is missing. Please run the scan again." } : current);
-      return;
-    }
+    if (!modal?.action) return;
     let destination = "";
     if (modal.action === "move_years") {
       try {
@@ -241,10 +277,50 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
       : duplicateCount;
     setActionProgress({ stage: modal.action, processed: 0, total, percent: 0 });
     try {
-      await invoke("execute_file_actions", { actionType: modal.action, planPath: workingPlan._plan_path, destination });
+      await invoke("execute_file_actions", { actionType: modal.action, destination });
     } catch (error) {
       setActionProgress(null);
       setModal((current) => current ? { ...current, error: String(error) } : current);
+    }
+  };
+
+  const undoLastSort = async () => {
+    setUndoError("");
+    setUndoBusy(true);
+    try {
+      const result = await invoke("undo_last_sort");
+      const mapping = new Map((result.restored_files ?? []).map((item) => [item.source, item.destination]));
+      const remap = (paths) => Array.isArray(paths) ? paths.map((path) => mapping.get(path) ?? path) : paths;
+      const current = planRef.current;
+      const nextRecords = {};
+      Object.entries(current.photo_records ?? {}).forEach(([path, record]) => {
+        const restoredPath = mapping.get(path) ?? path;
+        nextRecords[restoredPath] = { ...record, path: restoredPath };
+      });
+      const nextPlan = { ...current, photo_records: nextRecords, _undo_available: !!result.undo_available, buckets: {
+        ...current.buckets,
+        years: Object.fromEntries(Object.entries(current.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
+        best_shots: remap(current.buckets?.best_shots),
+        screenshots: remap(current.buckets?.screenshots),
+        duplicates: remap(current.buckets?.duplicates)
+      }};
+      const nextPhotos = (workingPhotosRef.current ?? []).map((photo) => {
+        const restoredPath = mapping.get(photo.path);
+        return restoredPath ? { ...photo, id: restoredPath, path: restoredPath, src: convertFileSrc(restoredPath) } : photo;
+      });
+      planRef.current = nextPlan;
+      workingPhotosRef.current = nextPhotos;
+      setWorkingPlan(nextPlan);
+      setWorkingPhotos(nextPhotos);
+      const saved = await invoke("save_library", { plan: nextPlan });
+      planRef.current = saved;
+      setWorkingPlan(saved);
+      onPlanChange?.(saved);
+      setActionResult({ action_type: "undo_sort", restored: result.restored, failed: result.failed, skipped: result.skipped });
+    } catch (error) {
+      setUndoError(String(error));
+    } finally {
+      setUndoBusy(false);
     }
   };
 
@@ -260,7 +336,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
   return (
     <main className="flex h-screen min-h-[620px] flex-col overflow-hidden bg-[#F5F5F7] font-nunito text-[#30343B]">
       <header className="z-20 flex h-[76px] shrink-0 items-center justify-between border-b border-[#E8E9EC] bg-[#F9F9FA]/95 px-4 shadow-[0_2px_12px_rgba(40,45,55,.035)] backdrop-blur sm:px-7">
-        <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-sm"><Images size={21} /></div><div><div className="text-base font-black tracking-[-.5px]">STOROGRAM</div><div className="text-[9px] font-extrabold tracking-[1.5px] text-[#A2A6AE]">YOUR MEMORY LIBRARY</div></div></div>
+        <button type="button" onClick={onBack} aria-label="Go to STOROGRAM home" title="Go to Home" className="flex items-center gap-3 rounded-xl text-left transition hover:opacity-75 focus:outline-none focus:ring-2 focus:ring-[#78A875]"><div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white text-[#78A875] shadow-sm"><Images size={21} /></div><div><div className="text-base font-black tracking-[-.5px]">STOROGRAM</div><div className="text-[9px] font-extrabold tracking-[1.5px] text-[#A2A6AE]">YOUR MEMORY LIBRARY</div><div className="text-[9px] font-bold text-[#78A875]">Click to go Home</div></div></button>
         <div className="flex items-center gap-2 rounded-full border border-[#E5E8E3] bg-white px-3 py-2 text-[10px] font-extrabold text-[#6F9870]"><ShieldCheck size={14} /> PRIVATE & LOCAL</div>
       </header>
 
@@ -280,15 +356,17 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack }) {
         </aside>
 
         <section className="relative flex min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
+            {workingPlan?._undo_available && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5EDE1] bg-[#F5F9F2] px-4 py-3"><div className="flex items-center gap-2 text-xs font-bold text-[#71866D]"><Undo2 size={16}/> Just moved photos? You can put them back.</div><button type="button" disabled={undoBusy} onClick={undoLastSort} className="rounded-xl bg-white px-4 py-2 text-xs font-extrabold text-[#648F62] shadow-sm disabled:opacity-50">{undoBusy ? "Undoing…" : "Undo this sort"}</button>{undoError && <p className="w-full text-xs font-bold text-[#B56E61]">{undoError}</p>}</div>}
           <div className="flex shrink-0 items-center justify-between gap-4 px-5 pb-4 pt-6 sm:px-8 sm:pt-8">
             <div className="min-w-0"><div className="flex items-center gap-2 text-[10px] font-extrabold tracking-[1.2px] text-[#A2A8AF]"><span>LIBRARY</span><span>/</span><span className="truncate">{activeItem.label.toUpperCase()}</span></div><h1 className="mt-1 truncate text-2xl font-black tracking-[-1px] text-[#343943] sm:text-[30px]">{activeItem.label}</h1><p className="mt-1 text-xs font-semibold text-[#9AA1A9]">{visiblePhotos.length.toLocaleString()} {visiblePhotos.length === 1 ? "photo" : "photos"}</p></div>
             <div className="flex shrink-0 items-center gap-2">{onBack && <button type="button" onClick={onBack} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><ChevronLeft size={16} /> Back</button>}<button type="button" onClick={selectVisible} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><CheckSquare size={15} /><span className="hidden sm:inline">Select all</span></button></div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
-            {visiblePhotos.length ? <motion.div layout className="columns-2 gap-3 sm:columns-3 sm:gap-4 xl:columns-4 2xl:columns-5">
-              <AnimatePresence mode="popLayout">{visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} markedForReview={reviewIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={(id) => setReviewIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} reducedMotion={reducedMotion} />)}</AnimatePresence>
-            </motion.div> : <div className="flex min-h-[360px] flex-col items-center justify-center text-center"><div className="flex h-16 w-16 items-center justify-center rounded-[24px] bg-white text-[#A5B69F] shadow-sm"><Images size={28} /></div><h2 className="mt-4 text-lg font-black text-[#505761]">Nothing here just yet</h2><p className="mt-1 max-w-xs text-xs font-semibold leading-5 text-[#A0A6AE]">This category doesn't contain any photos from the current scan.</p></div>}
+          <div className="px-5 pb-4 sm:px-8">
+            {visiblePhotos.length ? <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 xl:columns-4 2xl:columns-5">
+              {visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} markedForReview={reviewIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={(id) => setReviewIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} reducedMotion={reducedMotion} />)}
+            </div> : <div className="flex min-h-[360px] flex-col items-center justify-center text-center"><div className="flex h-16 w-16 items-center justify-center rounded-[24px] bg-white text-[#A5B69F] shadow-sm"><Images size={28} /></div><h2 className="mt-4 text-lg font-black text-[#505761]">Nothing here just yet</h2><p className="mt-1 max-w-xs text-xs font-semibold leading-5 text-[#A0A6AE]">This category doesn't contain any photos from the current scan.</p></div>}
           </div>
 
           <div className="absolute inset-x-0 bottom-0 z-20 border-t border-white/90 bg-white/90 px-5 py-4 shadow-[0_-8px_30px_rgba(40,45,55,.07)] backdrop-blur-xl sm:px-8">

@@ -41,7 +41,7 @@ fn collect_photo_paths(plan: &Value) -> Vec<PathBuf> {
     paths
 }
 
-fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
+fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<String>) -> Result<Value, String> {
     let folder = PathBuf::from(folder_path.trim()).canonicalize()
         .map_err(|e| format!("Could not open selected folder: {e}"))?;
     if !folder.is_dir() {
@@ -124,6 +124,16 @@ fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
         .map_err(|e| format!("Engine finished, but sort_plan.json could not be read: {e}"))?;
     let plan: Value = serde_json::from_str(&plan_text)
         .map_err(|e| format!("sort_plan.json is invalid JSON: {e}"))?;
+    let mut plan = persist_merged_library(&app, plan)?;
+    if let Some(destination) = backup_destination {
+        if let Some(object) = plan.as_object_mut() {
+            let settings = object.entry("_settings").or_insert_with(|| serde_json::json!({}));
+            if !settings.is_object() { *settings = serde_json::json!({}); }
+            settings["backup_destination"] = Value::String(destination);
+        }
+        let library_path = library_file(&app)?;
+        write_library(&library_path, &plan)?;
+    }
 
     // Explicitly allow only the photo files returned by this analysis through
     // Tauri's asset protocol. This avoids granting blanket filesystem access.
@@ -135,17 +145,15 @@ fn run_analysis(app: AppHandle, folder_path: String) -> Result<Value, String> {
         }
     }
 
-    let mut frontend_plan = plan.clone();
-    if let Some(object) = frontend_plan.as_object_mut() {
-        object.insert("_plan_path".into(), Value::String(output_path.to_string_lossy().to_string()));
-    }
-    emit_json(&app, "analysis_complete", frontend_plan.clone());
-    Ok(frontend_plan)
+    // persist_merged_library has already attached the durable AppData library path.
+    // File actions must always read and update library.json, never the temporary cache plan.
+    emit_json(&app, "analysis_complete", plan.clone());
+    Ok(plan)
 }
 
 #[tauri::command]
 async fn analyze_photos(app: AppHandle, folder_path: String) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_analysis(app, folder_path))
+    tauri::async_runtime::spawn_blocking(move || run_analysis(app, folder_path, None))
         .await
         .map_err(|e| format!("Analysis task failed: {e}"))?
 }
@@ -154,17 +162,17 @@ async fn analyze_photos(app: AppHandle, folder_path: String) -> Result<Value, St
 fn run_file_actions(
     app: AppHandle,
     action_type: String,
-    plan_path: String,
     destination: String,
 ) -> Result<Value, String> {
     if action_type != "move_years" && action_type != "trash_duplicates" {
         return Err("Unsupported file action.".into());
     }
 
-    let plan = PathBuf::from(plan_path.trim()).canonicalize()
-        .map_err(|e| format!("Could not open the reviewed sort plan: {e}"))?;
+    // Always execute against the authoritative persistent library in AppData.
+    // Do not depend on a cached sort_plan.json path passed from the UI.
+    let plan = library_file(&app)?;
     if !plan.is_file() {
-        return Err("The reviewed sort plan is not a file.".into());
+        return Err("Your saved photo library could not be found. Please rescan the library before trying this action.".into());
     }
 
     let destination_path = if action_type == "move_years" {
@@ -190,9 +198,11 @@ fn run_file_actions(
     });
 
     let mut command = Command::new(&python);
+    let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
     command.arg(&engine)
         .arg("--action").arg(&action_type)
         .arg("--plan").arg(&plan)
+        .arg("--undo-log").arg(&undo_log)
         .arg("--progress-every").arg("10");
     if action_type == "move_years" {
         command.arg("--destination").arg(&destination_path);
@@ -261,30 +271,334 @@ fn run_file_actions(
         }
     }
     if let Some(object) = summary.as_object_mut() {
-        object.insert("action_type".into(), Value::String(action_type));
+        object.insert("action_type".into(), Value::String(action_type.clone()));
         object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
+    }
+    if action_type == "move_years" {
+        if let Some(moved) = summary.get("moved").and_then(Value::as_u64) {
+            summary["undo_available"] = Value::Bool(moved > 0);
+        }
     }
     emit_json(&app, "action_complete", summary.clone());
     Ok(summary)
+}
+
+fn replace_paths(value: &mut Value, mapping: &std::collections::HashMap<String, String>) {
+    match value {
+        Value::String(text) => {
+            if let Some(replacement) = mapping.get(text) { *text = replacement.clone(); }
+        }
+        Value::Array(items) => for item in items { replace_paths(item, mapping); },
+        Value::Object(items) => for item in items.values_mut() { replace_paths(item, mapping); },
+        _ => {}
+    }
+}
+
+fn run_undo_last_sort(app: AppHandle) -> Result<Value, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let undo_log = data_dir.join("undo_log.json");
+    if !undo_log.is_file() { return Err("There is no recent year-folder sort to undo.".into()); }
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("Could not resolve project root")?;
+    let engine = project_root.join("engine").join("engine.py");
+    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() });
+    let output = Command::new(&python).arg(&engine).arg("--undo-last-sort").arg("--undo-log").arg(&undo_log)
+        .output().map_err(|e| format!("Could not start undo: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    let stdout_text = String::from_utf8_lossy(&output.stdout);
+    let summary_line = stdout_text.lines().find(|line| line.contains("\"action_type\":\"undo_sort\""))
+        .ok_or("Undo completed but no result was returned")?;
+    let mut summary: Value = serde_json::from_str(summary_line).map_err(|e| e.to_string())?;
+    let mut mapping = std::collections::HashMap::new();
+    if let Some(files) = summary.get("restored_files").and_then(Value::as_array) {
+        for file in files {
+            if let (Some(from), Some(to)) = (file.get("source").and_then(Value::as_str), file.get("destination").and_then(Value::as_str)) {
+                mapping.insert(from.to_owned(), to.to_owned());
+                let restored = PathBuf::from(to);
+                if restored.is_file() { app.asset_protocol_scope().allow_file(restored).map_err(|e| e.to_string())?; }
+            }
+        }
+    }
+    let library_path = library_file(&app)?;
+    if library_path.is_file() {
+        let mut plan: Value = serde_json::from_str(&fs::read_to_string(&library_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        replace_paths(&mut plan, &mapping);
+        if let Some(records) = plan.get_mut("photo_records").and_then(Value::as_object_mut) {
+            let old_records = std::mem::take(records);
+            for (path, mut record) in old_records {
+                let restored_path = mapping.get(&path).cloned().unwrap_or(path);
+                if let Some(object) = record.as_object_mut() { object.insert("path".into(), Value::String(restored_path.clone())); }
+                records.insert(restored_path, record);
+            }
+        }
+        let remaining = summary.get("undo_available").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(object) = plan.as_object_mut() { object.insert("_undo_available".into(), Value::Bool(remaining)); }
+        write_library(&library_path, &plan)?;
+    }
+    let remaining = summary.get("undo_available").and_then(Value::as_bool).unwrap_or(false);
+    if !remaining { let _ = fs::remove_file(&undo_log); }
+    summary["undo_available"] = Value::Bool(remaining);
+    emit_json(&app, "undo_complete", summary.clone());
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn undo_last_sort(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_undo_last_sort(app))
+        .await.map_err(|e| format!("Undo task failed: {e}"))?
 }
 
 #[tauri::command]
 async fn execute_file_actions(
     app: AppHandle,
     action_type: String,
-    plan_path: String,
     destination: String,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, plan_path, destination))
+    tauri::async_runtime::spawn_blocking(move || run_file_actions(app, action_type, destination))
         .await
         .map_err(|e| format!("File action task failed: {e}"))?
+}
+
+
+fn library_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| format!("Could not locate STOROGRAM app data: {e}"))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create STOROGRAM app data: {e}"))?;
+    Ok(dir.join("library.json"))
+}
+
+fn write_library(path: &Path, value: &Value) -> Result<(), String> {
+    let parent = path.parent().ok_or("Library path has no parent directory")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    fs::write(&temp, bytes).map_err(|e| format!("Could not write library: {e}"))?;
+    fs::rename(&temp, path).map_err(|e| format!("Could not replace library.json: {e}"))?;
+    Ok(())
+}
+
+fn path_list(plan: &Value) -> Vec<String> {
+    let mut paths = Vec::new();
+    if let Some(years) = plan.pointer("/buckets/years").and_then(Value::as_object) {
+        for list in years.values().filter_map(Value::as_array) {
+            paths.extend(list.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+    }
+    for key in ["best_shots", "duplicates", "screenshots"] {
+        if let Some(list) = plan.pointer(&format!("/buckets/{key}")).and_then(Value::as_array) {
+            paths.extend(list.iter().filter_map(Value::as_str).map(str::to_owned));
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
+    let mut merged = existing.unwrap_or_else(|| serde_json::json!({}));
+    if !merged.is_object() { merged = serde_json::json!({}); }
+    if !incoming.is_object() { return merged; }
+
+    let old_buckets = merged.get("buckets").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let new_buckets = incoming.get("buckets").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let mut years = serde_json::Map::new();
+    let mut year_names = std::collections::BTreeSet::new();
+    if let Some(map) = old_buckets.get("years").and_then(Value::as_object) {
+        year_names.extend(map.keys().cloned());
+    }
+    if let Some(map) = new_buckets.get("years").and_then(Value::as_object) {
+        year_names.extend(map.keys().cloned());
+    }
+    for year in year_names {
+        let mut seen = std::collections::HashSet::new();
+        let mut values = Vec::new();
+        for source in [&old_buckets, &new_buckets] {
+            if let Some(list) = source.pointer(&format!("/years/{}", year)).and_then(Value::as_array) {
+                for item in list {
+                    if let Some(path) = item.as_str() {
+                        if seen.insert(path.to_owned()) { values.push(Value::String(path.to_owned())); }
+                    }
+                }
+            }
+        }
+        years.insert(year, Value::Array(values));
+    }
+    let mut buckets = serde_json::Map::new();
+    buckets.insert("years".into(), Value::Object(years));
+    for key in ["best_shots", "duplicates", "screenshots"] {
+        let mut seen = std::collections::HashSet::new();
+        let mut values = Vec::new();
+        for source in [&old_buckets, &new_buckets] {
+            if let Some(list) = source.get(key).and_then(Value::as_array) {
+                for item in list {
+                    if let Some(path) = item.as_str() {
+                        if seen.insert(path.to_owned()) { values.push(Value::String(path.to_owned())); }
+                    }
+                }
+            }
+        }
+        buckets.insert(key.into(), Value::Array(values));
+    }
+
+    let old_settings = merged.get("_settings").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let new_settings = incoming.get("_settings").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let mut settings = old_settings.as_object().cloned().unwrap_or_default();
+    if let Some(values) = new_settings.as_object() {
+        for (key, value) in values { settings.insert(key.clone(), value.clone()); }
+    }
+    let old_meta = merged.get("_library").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let mut roots = old_meta.get("source_roots").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(root) = incoming.get("source_root").and_then(Value::as_str) {
+        if !roots.iter().any(|v| v.as_str() == Some(root)) { roots.push(Value::String(root.to_owned())); }
+    }
+    let mut photo_records = merged.get("photo_records").and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(records) = incoming.get("photo_records").and_then(Value::as_object) {
+        for (path, record) in records { photo_records.insert(path.clone(), record.clone()); }
+    }
+    if let Some(object) = merged.as_object_mut() {
+        for (key, value) in incoming.as_object().unwrap() {
+            if key != "buckets" && key != "photo_records" && key != "_settings" && key != "_library" && key != "_plan_path" {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        object.insert("photo_records".into(), Value::Object(photo_records));
+        object.insert("buckets".into(), Value::Object(buckets));
+        object.insert("_settings".into(), Value::Object(settings));
+        object.insert("_library".into(), serde_json::json!({
+            "version": 1,
+            "updated_at": chrono_placeholder_now(),
+            "source_roots": roots,
+            "photo_count": 0
+        }));
+    }
+    let count = path_list(&merged).len();
+    if let Some(meta) = merged.get_mut("_library").and_then(Value::as_object_mut) {
+        meta.insert("photo_count".into(), Value::from(count));
+    }
+    merged
+}
+
+// A sortable timestamp without introducing another Rust dependency.
+fn chrono_placeholder_now() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_else(|_| "0".into())
+}
+
+fn persist_merged_library(app: &AppHandle, incoming: Value) -> Result<Value, String> {
+    let path = library_file(app)?;
+    let existing = if path.is_file() {
+        let text = fs::read_to_string(&path).map_err(|e| format!("Could not read existing library: {e}"))?;
+        Some(serde_json::from_str::<Value>(&text).map_err(|e| format!("Existing library.json is invalid: {e}"))?)
+    } else { None };
+    let mut merged = merge_library(existing, incoming);
+    if let Some(object) = merged.as_object_mut() {
+        object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
+    }
+    write_library(&path, &merged)?;
+    Ok(merged)
+}
+
+#[tauri::command]
+fn load_library(app: AppHandle) -> Result<Option<Value>, String> {
+    let path = library_file(&app)?;
+    if !path.is_file() { return Ok(None); }
+    let text = fs::read_to_string(&path).map_err(|e| format!("Could not read saved library: {e}"))?;
+    let mut value: Value = serde_json::from_str(&text).map_err(|e| format!("Saved library is invalid JSON: {e}"))?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
+        let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
+        let undo_available = fs::read_to_string(&undo_log).ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.get("moves").and_then(Value::as_array).map(|moves| !moves.is_empty()))
+            .unwrap_or(false);
+        object.insert("_undo_available".into(), Value::Bool(undo_available));
+    }
+    for photo in collect_photo_paths(&value) {
+        if photo.is_file() {
+            app.asset_protocol_scope().allow_file(photo).map_err(|e| format!("Could not grant access to a library photo: {e}"))?;
+        }
+    }
+    Ok(Some(value))
+}
+
+#[tauri::command]
+fn save_library(app: AppHandle, mut plan: Value) -> Result<Value, String> {
+    let path = library_file(&app)?;
+    let count = path_list(&plan).len();
+    if let Some(object) = plan.as_object_mut() {
+        let meta = object.entry("_library").or_insert_with(|| serde_json::json!({}));
+        if !meta.is_object() { *meta = serde_json::json!({}); }
+        meta["photo_count"] = Value::from(count);
+        meta["updated_at"] = Value::String(chrono_placeholder_now());
+    }
+    if let Some(object) = plan.as_object_mut() {
+        object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
+    }
+    write_library(&path, &plan)?;
+    Ok(plan)
+}
+
+#[tauri::command]
+fn set_backup_destination(app: AppHandle, destination: String) -> Result<Value, String> {
+    let path = library_file(&app)?;
+    let mut plan: Value = if path.is_file() {
+        serde_json::from_str(&fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+    } else { serde_json::json!({"buckets":{"years":{},"best_shots":[],"duplicates":[],"screenshots":[]}}) };
+    if !plan.is_object() { plan = serde_json::json!({}); }
+    if let Some(object) = plan.as_object_mut() {
+        let settings = object.entry("_settings").or_insert_with(|| serde_json::json!({}));
+        if !settings.is_object() { *settings = serde_json::json!({}); }
+        settings["backup_destination"] = Value::String(destination);
+        object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
+    }
+    write_library(&path, &plan)?;
+    Ok(plan)
+}
+
+fn run_folder_copy(app: &AppHandle, source: &str, destination: &str) -> Result<(), String> {
+    let source_path = PathBuf::from(source.trim()).canonicalize().map_err(|e| format!("Could not open source folder: {e}"))?;
+    let destination_path = PathBuf::from(destination.trim()).canonicalize().map_err(|e| format!("Could not open backup folder: {e}"))?;
+    if !source_path.is_dir() || !destination_path.is_dir() { return Err("Source and backup destinations must both be existing folders.".into()); }
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("Could not resolve project root")?;
+    let engine = project_root.join("engine").join("engine.py");
+    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() });
+    let mut child = Command::new(&python).arg(&engine).arg("--copy-source").arg(&source_path)
+        .arg("--destination").arg(&destination_path).arg("--progress-every").arg("1")
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .map_err(|e| format!("Could not start Python ({python}): {e}"))?;
+    let stdout = child.stdout.take().ok_or("Could not read copy progress")?;
+    let stderr = child.stderr.take().ok_or("Could not read copy diagnostics")?;
+    let app_progress = app.clone();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().flatten() {
+            if let Ok(payload) = serde_json::from_str::<Value>(&line) { emit_json(&app_progress, "progress_update", payload); }
+        }
+    });
+    let errors = thread::spawn(move || {
+        let mut text = String::new();
+        for line in BufReader::new(stderr).lines().flatten() { if text.len() < 8000 { text.push_str(&line); text.push('\n'); } }
+        text
+    });
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let _ = reader.join();
+    let diagnostics = errors.join().unwrap_or_default();
+    if !status.success() { return Err(if diagnostics.is_empty() { "Folder backup copy failed.".into() } else { diagnostics }); }
+    Ok(())
+}
+
+#[tauri::command]
+async fn import_and_analyze(app: AppHandle, source_folder: String, destination_folder: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_folder_copy(&app, &source_folder, &destination_folder)?;
+        run_analysis(app, destination_folder.clone(), Some(destination_folder))
+    }).await.map_err(|e| format!("Import task failed: {e}"))?
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions])
+        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, undo_last_sort, load_library, save_library, set_backup_destination, import_and_analyze])
         .run(tauri::generate_context!())
         .expect("error while running STOROGRAM");
 }

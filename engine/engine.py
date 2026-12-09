@@ -78,6 +78,7 @@ class Photo:
     phash: object
     captured_at: datetime
     date_source: str
+    exif_date: Optional[datetime]
     sharpness: float
     is_screenshot: bool
 
@@ -173,6 +174,21 @@ def parse_exif_datetime(value: object) -> Optional[datetime]:
     return None
 
 
+def extract_exif_original_date(image: Image.Image) -> Optional[datetime]:
+    """Return only EXIF DateTimeOriginal; never substitute a filesystem timestamp."""
+    try:
+        exif = image.getexif()
+        value = parse_exif_datetime(exif.get(36867))
+        if value:
+            return value
+        try:
+            return parse_exif_datetime(exif.get_ifd(34665).get(36867))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+    except Exception:
+        return None
+
+
 def extract_capture_date(image: Image.Image, path: Path) -> Tuple[datetime, str]:
     try:
         exif = image.getexif()
@@ -247,6 +263,7 @@ def load_photo(path: Path) -> Photo:
         if width <= 0 or height <= 0:
             raise ValueError("image has invalid dimensions")
 
+        exif_date = extract_exif_original_date(image)
         captured_at, date_source = extract_capture_date(image, path)
         exif_text = get_exif_text(image)
         screenshot = is_screenshot(path, width, height, exif_text)
@@ -264,6 +281,7 @@ def load_photo(path: Path) -> Photo:
         phash=perceptual_hash,
         captured_at=captured_at,
         date_source=date_source,
+        exif_date=exif_date,
         sharpness=sharpness,
         is_screenshot=screenshot,
     )
@@ -418,8 +436,34 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
     best_shots = select_best_burst_shots(eligible_for_years)
     best_shot_paths = [str(photo.path) for photo in best_shots]
 
+    photo_records = {
+        str(photo.path): {
+            "path": str(photo.path),
+            "size_bytes": photo.file_size,
+            "exif_date": photo.exif_date.strftime("%Y-%m-%dT%H:%M:%S") if photo.exif_date else None,
+            "date_source": photo.date_source,
+            "year": photo.captured_at.year,
+            "sharpness": round(photo.sharpness, 4),
+            "width": photo.width,
+            "height": photo.height,
+            "is_screenshot": photo.is_screenshot,
+        }
+        for photo in analysed
+    }
+    duplicate_identified_bytes = sum(
+        photo.file_size for photo in analysed if str(photo.path) in duplicate_ids
+    )
+
     return {
         "source_root": str(root.resolve()),
+        "photo_records": photo_records,
+        "duplicate_stats": {
+            "groups_identified": len(duplicate_groups),
+            "extra_copies_identified": len(duplicate_paths),
+            "identified_bytes": duplicate_identified_bytes,
+            "trashed_count": 0,
+            "trashed_bytes": 0,
+        },
         "total_processed": len(analysed),
         "total_found": total,
         "failed_count": len(failed),
@@ -454,7 +498,7 @@ def collision_safe_path(directory: Path, source: Path) -> Path:
         index += 1
 
 
-def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str) -> dict:
+def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str, undo_log_path: Optional[str] = None) -> dict:
     """Execute only paths explicitly listed in a previously reviewed sort plan."""
     if action_type not in {"move_years", "trash_duplicates"}:
         raise ValueError(f"Unsupported action type: {action_type}")
@@ -500,6 +544,10 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         moved = skipped = failed = 0
         moved_files = []
         errors = []
+        undo_file = Path(undo_log_path).expanduser() if undo_log_path else plan_file.with_name("undo_log.json")
+        undo_entries = []
+        # Start a fresh, durable undo record for this latest sort operation.
+        atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": []})
         for index, (year, raw_source) in enumerate(jobs, start=1):
             try:
                 if raw_source.is_symlink():
@@ -507,8 +555,6 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 source = raw_source.resolve(strict=True)
                 if not source.is_file():
                     raise ValueError("Source is not a regular file.")
-                if not source.is_relative_to(source_root):
-                    raise ValueError("Source path is outside the original scanned folder.")
                 year_dir = destination_root / year
                 if year_dir.is_symlink():
                     raise ValueError("Year destination is a symbolic link.")
@@ -516,9 +562,13 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 if source.parent == year_dir.resolve():
                     skipped += 1
                 else:
+                    if not source.is_relative_to(source_root):
+                        raise ValueError("Source path is outside the original scanned folder.")
                     target = collision_safe_path(year_dir, source)
                     shutil.move(str(source), str(target))
                     moved_files.append({"source": str(source), "destination": str(target), "year": year})
+                    undo_entries.append({"original_path": str(source), "moved_path": str(target)})
+                    atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
                     moved += 1
             except FileNotFoundError:
                 skipped += 1
@@ -534,8 +584,25 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     "skipped": skipped, "failed": failed,
                     "percent": round(index / total * 100, 2) if total else 100,
                 })
+        if moved_files:
+            path_mapping = {item["source"]: item["destination"] for item in moved_files}
+            for year, paths in list(years.items()):
+                years[year] = [path_mapping.get(path, path) for path in paths]
+            for key in ("best_shots", "duplicates", "screenshots"):
+                if isinstance(buckets.get(key), list):
+                    buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+            records = plan.get("photo_records", {})
+            if isinstance(records, dict):
+                remapped_records = {}
+                for old_path, record in records.items():
+                    new_path = path_mapping.get(old_path, old_path)
+                    if isinstance(record, dict):
+                        record["path"] = new_path
+                    remapped_records[new_path] = record
+                plan["photo_records"] = remapped_records
+            atomic_write_json(plan_file, plan)
         summary = {"type": "complete", "action_type": action_type, "destination": str(destination_root),
-                   "total": total, "moved": moved, "skipped": skipped, "failed": failed, "moved_files": moved_files, "errors": errors}
+                   "total": total, "moved": moved, "skipped": skipped, "failed": failed, "moved_files": moved_files, "undo_available": bool(moved_files), "errors": errors}
         emit(summary)
         return summary
 
@@ -586,8 +653,141 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 "skipped": skipped, "failed": failed,
                 "percent": round(index / total * 100, 2) if total else 100,
             })
+    records = plan.get("photo_records", {})
+    trashed_bytes = sum(int(records.get(path, {}).get("size_bytes", 0) or 0) for path in trashed_paths) if isinstance(records, dict) else 0
+    if trashed_paths:
+        removed = set(trashed_paths)
+        buckets["duplicates"] = [path for path in duplicates if path not in removed]
+        if isinstance(records, dict):
+            for path in removed:
+                records.pop(path, None)
+        stats = plan.setdefault("duplicate_stats", {})
+        stats["trashed_count"] = int(stats.get("trashed_count", 0) or 0) + trashed
+        stats["trashed_bytes"] = int(stats.get("trashed_bytes", 0) or 0) + trashed_bytes
+        atomic_write_json(plan_file, plan)
     summary = {"type": "complete", "action_type": action_type, "destination": "",
-               "total": total, "trashed": trashed, "skipped": skipped, "failed": failed, "trashed_paths": trashed_paths, "errors": errors}
+               "total": total, "trashed": trashed, "trashed_bytes": trashed_bytes, "skipped": skipped, "failed": failed, "trashed_paths": trashed_paths, "errors": errors}
+    emit(summary)
+    return summary
+
+
+
+def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def copy_source_folder(source_value: str, destination_value: str, progress_every: int = 25) -> dict:
+    """Copy supported photo files into a backup folder without changing the source.
+
+    Relative directory structure is retained. Existing identical files are skipped;
+    conflicting names receive a numbered suffix rather than being overwritten.
+    """
+    source = Path(source_value).expanduser().resolve(strict=True)
+    destination = Path(destination_value).expanduser().resolve(strict=True)
+    if not source.is_dir() or not destination.is_dir():
+        raise ValueError("Source and backup destination must both be existing folders.")
+    if source == destination or destination.is_relative_to(source) or source.is_relative_to(destination):
+        raise ValueError("Choose separate source and backup folders; neither may contain the other.")
+
+    paths = discover_images(source)
+    total = len(paths)
+    emit({"type": "start", "stage": "backup_copy", "total": total, "source": str(source), "destination": str(destination)})
+    copied = skipped = failed = 0
+    errors = []
+    for index, raw_path in enumerate(paths, start=1):
+        try:
+            if raw_path.is_symlink():
+                raise ValueError("Symbolic-link files are not copied.")
+            src = raw_path.resolve(strict=True)
+            if not src.is_file() or not src.is_relative_to(source):
+                raise ValueError("Source is not a regular file inside the selected folder.")
+            relative = src.relative_to(source)
+            target_dir = destination / relative.parent
+            # Do not traverse a symlink planted inside the destination tree.
+            current = destination
+            for part in relative.parent.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("A destination subfolder is a symbolic link.")
+            target_dir.mkdir(parents=True, exist_ok=True)
+            base_target = target_dir / src.name
+            source_hash = sha256_file(src)
+            target = base_target
+            suffix_index = 1
+            while target.exists() or target.is_symlink():
+                if target.is_file() and not target.is_symlink() and sha256_file(target) == source_hash:
+                    skipped += 1
+                    break
+                target = target_dir / f"{src.stem}_{suffix_index}{src.suffix}"
+                suffix_index += 1
+            else:
+                shutil.copy2(src, target)
+                copied += 1
+        except Exception as exc:
+            failed += 1
+            if len(errors) < 100:
+                errors.append({"path": str(raw_path), "reason": str(exc)[:300]})
+            warn(f"Could not back up {raw_path}: {exc}")
+
+        if index % max(1, progress_every) == 0 or index == total:
+            emit({
+                "type": "progress", "stage": "backup_copy",
+                "processed": index, "total": total, "copied": copied,
+                "skipped": skipped, "failed": failed,
+                "percent": round(index / total * 100, 2) if total else 100,
+            })
+
+    summary = {
+        "type": "complete", "stage": "backup_copy",
+        "source": str(source), "destination": str(destination),
+        "total": total, "copied": copied, "skipped": skipped,
+        "failed": failed, "errors": errors,
+    }
+    emit(summary)
+    if failed:
+        raise RuntimeError(f"{failed} photo file(s) could not be backed up. Successfully copied files are safe; retrying will skip identical copies.")
+    return summary
+
+def undo_last_sort(undo_log_path: str) -> dict:
+    """Restore the most recent year-folder move without overwriting any file."""
+    log_path = Path(undo_log_path).expanduser().resolve(strict=True)
+    with log_path.open("r", encoding="utf-8") as handle:
+        log = json.load(handle)
+    moves = log.get("moves")
+    if not isinstance(moves, list) or not moves:
+        raise ValueError("There is no recent sort to undo.")
+    restored, skipped, failed = 0, 0, 0
+    errors, restored_files = [], []
+    for entry in reversed(moves):
+        original = Path(entry.get("original_path", ""))
+        moved = Path(entry.get("moved_path", ""))
+        try:
+            if not moved.is_file() or moved.is_symlink():
+                skipped += 1
+                continue
+            if original.exists():
+                raise FileExistsError(f"Original location already contains a file: {original}")
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(moved), str(original))
+            restored_files.append({"source": str(moved), "destination": str(original)})
+            restored += 1
+        except Exception as exc:
+            failed += 1
+            if len(errors) < 100:
+                errors.append({"path": str(moved), "reason": str(exc)[:300]})
+    # Keep only entries that still need attention; never silently discard failures.
+    remaining = [
+        entry for entry in moves
+        if Path(entry.get("moved_path", "")).exists()
+    ]
+    atomic_write_json(log_path, {"version": 1, "created_at": log.get("created_at"), "moves": remaining})
+    summary = {"type": "complete", "action_type": "undo_sort", "restored": restored,
+               "skipped": skipped, "failed": failed, "restored_files": restored_files,
+               "undo_available": bool(remaining), "errors": errors}
     emit(summary)
     return summary
 
@@ -596,6 +796,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
     parser.add_argument("folder", nargs="?", help="Folder to scan recursively")
     parser.add_argument("--action", choices=["move_years", "trash_duplicates"], help="Execute a reviewed sort plan")
+    parser.add_argument("--undo-last-sort", action="store_true", help="Undo the most recent year-folder move")
+    parser.add_argument("--undo-log", help="App-data undo_log.json path")
+    parser.add_argument("--copy-source", help="Copy supported photos from this source folder into --destination before analysis")
     parser.add_argument("--plan", help="Path to the reviewed sort_plan.json")
     parser.add_argument("--destination", default="", help="Destination base folder for move_years")
     parser.add_argument(
@@ -620,6 +823,31 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.undo_last_sort:
+        if not args.undo_log:
+            warn("--undo-log is required with --undo-last-sort")
+            return 2
+        try:
+            undo_last_sort(args.undo_log)
+            return 0
+        except Exception as exc:
+            warn(f"Undo failed: {exc}")
+            return 1
+
+    if args.copy_source:
+        if not args.destination:
+            warn("--destination is required with --copy-source")
+            return 2
+        try:
+            copy_source_folder(args.copy_source, args.destination, args.progress_every)
+            return 0
+        except KeyboardInterrupt:
+            warn("Backup copy interrupted. Source files remain untouched; copied files remain in the destination.")
+            return 130
+        except Exception as exc:
+            warn(f"Backup copy failed: {exc}")
+            return 1
+
     if args.action:
         if not args.plan:
             warn("--plan is required when --action is used")
@@ -628,7 +856,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             warn("--destination is required for move_years")
             return 2
         try:
-            execute_sort_plan(args.plan, args.action, args.destination)
+            execute_sort_plan(args.plan, args.action, args.destination, args.undo_log)
             return 0
         except KeyboardInterrupt:
             warn("Interrupted. Files already moved to year folders or Trash remain there; no permanent deletion occurred.")

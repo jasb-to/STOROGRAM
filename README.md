@@ -16,7 +16,7 @@ npm run tauri dev
 
 On Windows, activate the environment with `.venv\\Scripts\\activate`. If Python is not available as `python3` (or `python` on Windows), set `STOROGRAM_PYTHON` to the interpreter path before launching Tauri.
 
-The desktop app opens a native folder picker. The Rust command starts `engine/engine.py`, forwards its newline-delimited JSON stdout events to React as `progress_update`, reads the generated `sort_plan.json` from the app cache, and emits `analysis_complete`. The frontend uses Tauri's `convertFileSrc` and a per-analysis asset-protocol allowlist to display only image paths present in the result.
+The desktop app opens native folder pickers for a source photo folder and a backup destination. The Python engine copies supported photo formats into the backup destination without modifying the source, then analyses the backup. Incremental copies preserve relative folders, skip byte-identical existing files, and add a numbered filename rather than overwrite a different file. The Rust bridge saves the merged catalogue to `library.json` in Tauri AppData and restores it on launch. The frontend uses Tauri's `convertFileSrc` and a per-library asset-protocol allowlist to display only image paths present in the saved catalogue.
 
 ## Current integration boundary
 
@@ -24,7 +24,9 @@ The desktop app opens a native folder picker. The Rust command starts `engine/en
 - The Python environment must have `engine/requirements.txt` installed, including send2trash. HEIC/HEIF support is optional via pillow-heif.
 - The Python engine currently classifies photos by capture year, best burst shot, screenshots, and duplicates. It does not yet perform face recognition or populate a people category.
 - The Sorting Theater is a visual preview and does not change files. Confirmed library actions move year-bucket photos to a selected destination or move identified duplicate copies to OS Trash; no permanent-delete operation is provided.
-- The completion button opens the organised library. Phase 5 adds explicit confirmation-based file actions: year buckets can be moved into a user-selected destination, and duplicate copies are sent to the operating system Trash/Recycle Bin with send2trash. The Rust bridge forwards action progress and emits action_complete; the library refreshes its local paths after successful operations.
+- Phase 6 adds a persistent home screen and local `library.json` catalogue. Returning from the library no longer discards the scan; the catalogue is loaded again when STOROGRAM launches. New scans merge bucket memberships by absolute file path. The saved backup destination is available in Settings.
+- Folder import currently copies supported image files (`.jpg`, `.jpeg`, `.png`, `.heic`, `.heif`) only. Videos, direct iPhone/Android USB access, and automatic device detection are not included in this phase.
+- Phase 5 file actions remain confirmation-based: year buckets can be moved into a user-selected destination, and duplicate copies are sent to the operating system Trash/Recycle Bin with send2trash. After successful actions, the updated plan is written back to `library.json`; there is no permanent-delete operation.
 
 ## Build
 
