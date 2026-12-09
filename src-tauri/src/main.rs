@@ -198,9 +198,11 @@ fn run_file_actions(
     });
 
     let mut command = Command::new(&python);
+    let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
     command.arg(&engine)
         .arg("--action").arg(&action_type)
         .arg("--plan").arg(&plan)
+        .arg("--undo-log").arg(&undo_log)
         .arg("--progress-every").arg("10");
     if action_type == "move_years" {
         command.arg("--destination").arg(&destination_path);
@@ -269,11 +271,72 @@ fn run_file_actions(
         }
     }
     if let Some(object) = summary.as_object_mut() {
-        object.insert("action_type".into(), Value::String(action_type));
+        object.insert("action_type".into(), Value::String(action_type.clone()));
         object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
+    }
+    if action_type == "move_years" {
+        if let Some(moved) = summary.get("moved").and_then(Value::as_u64) {
+            summary["undo_available"] = Value::Bool(moved > 0);
+        }
     }
     emit_json(&app, "action_complete", summary.clone());
     Ok(summary)
+}
+
+fn replace_paths(value: &mut Value, mapping: &std::collections::HashMap<String, String>) {
+    match value {
+        Value::String(text) => {
+            if let Some(replacement) = mapping.get(text) { *text = replacement.clone(); }
+        }
+        Value::Array(items) => for item in items { replace_paths(item, mapping); },
+        Value::Object(items) => for item in items.values_mut() { replace_paths(item, mapping); },
+        _ => {}
+    }
+}
+
+fn run_undo_last_sort(app: AppHandle) -> Result<Value, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let undo_log = data_dir.join("undo_log.json");
+    if !undo_log.is_file() { return Err("There is no recent year-folder sort to undo.".into()); }
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("Could not resolve project root")?;
+    let engine = project_root.join("engine").join("engine.py");
+    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() });
+    let output = Command::new(&python).arg(&engine).arg("--undo-last-sort").arg("--undo-log").arg(&undo_log)
+        .output().map_err(|e| format!("Could not start undo: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    let summary_line = String::from_utf8_lossy(&output.stdout).lines().find(|line| line.contains("\"action_type\":\"undo_sort\""))
+        .ok_or("Undo completed but no result was returned")?;
+    let mut summary: Value = serde_json::from_str(summary_line).map_err(|e| e.to_string())?;
+    let mut mapping = std::collections::HashMap::new();
+    if let Some(files) = summary.get("restored_files").and_then(Value::as_array) {
+        for file in files {
+            if let (Some(from), Some(to)) = (file.get("source").and_then(Value::as_str), file.get("destination").and_then(Value::as_str)) {
+                mapping.insert(from.to_owned(), to.to_owned());
+                let restored = PathBuf::from(to);
+                if restored.is_file() { app.asset_protocol_scope().allow_file(restored).map_err(|e| e.to_string())?; }
+            }
+        }
+    }
+    let library_path = library_file(&app)?;
+    if library_path.is_file() {
+        let mut plan: Value = serde_json::from_str(&fs::read_to_string(&library_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        replace_paths(&mut plan, &mapping);
+        if let Some(object) = plan.as_object_mut() { object.insert("_undo_available".into(), Value::Bool(false)); }
+        write_library(&library_path, &plan)?;
+    }
+    let remaining = summary.get("undo_available").and_then(Value::as_bool).unwrap_or(false);
+    if !remaining { let _ = fs::remove_file(&undo_log); }
+    summary["undo_available"] = Value::Bool(remaining);
+    emit_json(&app, "undo_complete", summary.clone());
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn undo_last_sort(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_undo_last_sort(app))
+        .await.map_err(|e| format!("Undo task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -428,6 +491,8 @@ fn load_library(app: AppHandle) -> Result<Option<Value>, String> {
     let mut value: Value = serde_json::from_str(&text).map_err(|e| format!("Saved library is invalid JSON: {e}"))?;
     if let Some(object) = value.as_object_mut() {
         object.insert("_plan_path".into(), Value::String(path.to_string_lossy().to_string()));
+        let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
+        object.insert("_undo_available".into(), Value::Bool(undo_log.is_file()));
     }
     for photo in collect_photo_paths(&value) {
         if photo.is_file() {
@@ -514,7 +579,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, load_library, save_library, set_backup_destination, import_and_analyze])
+        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, undo_last_sort, load_library, save_library, set_backup_destination, import_and_analyze])
         .run(tauri::generate_context!())
         .expect("error while running STOROGRAM");
 }
