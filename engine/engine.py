@@ -78,6 +78,7 @@ class Photo:
     phash: object
     captured_at: datetime
     date_source: str
+    exif_date: Optional[datetime]
     sharpness: float
     is_screenshot: bool
 
@@ -173,6 +174,21 @@ def parse_exif_datetime(value: object) -> Optional[datetime]:
     return None
 
 
+def extract_exif_original_date(image: Image.Image) -> Optional[datetime]:
+    """Return only EXIF DateTimeOriginal; never substitute a filesystem timestamp."""
+    try:
+        exif = image.getexif()
+        value = parse_exif_datetime(exif.get(36867))
+        if value:
+            return value
+        try:
+            return parse_exif_datetime(exif.get_ifd(34665).get(36867))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+    except Exception:
+        return None
+
+
 def extract_capture_date(image: Image.Image, path: Path) -> Tuple[datetime, str]:
     try:
         exif = image.getexif()
@@ -247,6 +263,7 @@ def load_photo(path: Path) -> Photo:
         if width <= 0 or height <= 0:
             raise ValueError("image has invalid dimensions")
 
+        exif_date = extract_exif_original_date(image)
         captured_at, date_source = extract_capture_date(image, path)
         exif_text = get_exif_text(image)
         screenshot = is_screenshot(path, width, height, exif_text)
@@ -264,6 +281,7 @@ def load_photo(path: Path) -> Photo:
         phash=perceptual_hash,
         captured_at=captured_at,
         date_source=date_source,
+        exif_date=exif_date,
         sharpness=sharpness,
         is_screenshot=screenshot,
     )
@@ -422,7 +440,7 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
         str(photo.path): {
             "path": str(photo.path),
             "size_bytes": photo.file_size,
-            "exif_date": photo.captured_at.strftime("%Y-%m-%dT%H:%M:%S") if photo.date_source == "exif" else None,
+            "exif_date": photo.exif_date.strftime("%Y-%m-%dT%H:%M:%S") if photo.exif_date else None,
             "date_source": photo.date_source,
             "year": photo.captured_at.year,
             "sharpness": round(photo.sharpness, 4),
