@@ -638,9 +638,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             raw_source = Path(raw_path).expanduser()
             if raw_source.is_symlink():
                 raise ValueError("Symbolic-link photos cannot be moved into a trip.")
+            if raw_source.parent.is_symlink():
+                raise ValueError("Photos inside symbolic-link folders cannot be moved into a trip.")
             source = raw_source.resolve(strict=True)
-            if not source.is_file() or not source.is_relative_to(source_root):
-                raise ValueError("Trip Folders can only move regular photo copies inside this library.")
+            if not source.is_file():
+                raise ValueError("A selected library photo is no longer available as a regular file.")
             jobs.append((year, source))
 
         total = len(jobs)
@@ -661,7 +663,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
 
         for index, (year, source) in enumerate(jobs, start=1):
             try:
-                year_dir = source_root / year
+                year_dir = source.parent if source.parent.name == year else source_root / year
                 if year_dir.is_symlink():
                     raise ValueError("The year folder is a symbolic link.")
                 year_dir.mkdir(parents=True, exist_ok=True)
