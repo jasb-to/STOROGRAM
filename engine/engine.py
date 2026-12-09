@@ -487,13 +487,13 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
 def collision_safe_path(directory: Path, source: Path) -> Path:
     """Return a destination that never overwrites an existing file."""
     candidate = directory / source.name
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return candidate
     stem, suffix = source.stem, source.suffix
     index = 1
     while True:
         candidate = directory / f"{stem}_{index}{suffix}"
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate
         index += 1
 
