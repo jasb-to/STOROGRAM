@@ -641,6 +641,9 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
     if trashed_paths:
         removed = set(trashed_paths)
         buckets["duplicates"] = [path for path in duplicates if path not in removed]
+        if isinstance(records, dict):
+            for path in removed:
+                records.pop(path, None)
         stats = plan.setdefault("duplicate_stats", {})
         stats["trashed_count"] = int(stats.get("trashed_count", 0) or 0) + trashed
         stats["trashed_bytes"] = int(stats.get("trashed_bytes", 0) or 0) + trashed_bytes
