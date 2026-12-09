@@ -110,7 +110,7 @@ function ConfirmModal({ config, onClose, onConfirm, onTripNameChange, busy }) {
           {config.error && <p className="mt-3 text-xs font-bold text-[#B56E61]">{config.error}</p>}
           <div className="mt-6 flex gap-2">
             <button type="button" disabled={busy} onClick={onClose} className="min-h-12 flex-1 rounded-2xl border border-[#E8EAE6] bg-white px-4 py-3 text-sm font-extrabold text-[#858D95] disabled:opacity-50">Cancel</button>
-            <button type="button" disabled={busy} onClick={onConfirm} className="min-h-12 flex-1 rounded-2xl bg-[#78A875] px-4 py-3 text-sm font-extrabold text-white shadow-[0_8px_18px_rgba(95,145,91,.2)] transition hover:bg-[#679765] disabled:opacity-50">{busy ? "Working…" : "Confirm & continue"}</button>
+            <button type="button" disabled={busy} onClick={onConfirm} className="min-h-12 flex-1 rounded-2xl bg-[#78A875] px-4 py-3 text-sm font-extrabold text-white shadow-[0_8px_18px_rgba(95,145,91,.2)] transition hover:bg-[#679765] disabled:opacity-50">{busy ? "Working…" : config.action ? "Confirm & continue" : "Done"}</button>
           </div>
         </motion.div>
       </motion.div>
@@ -469,7 +469,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
           </div>
         </section>
       </div>
-      <ConfirmModal config={modal} onClose={() => setModal(null)} onConfirm={confirmAction} onTripNameChange={(tripName) => setModal((current) => current ? { ...current, tripName, error: "" } : current)} busy={!!actionProgress} />
+      <ConfirmModal config={modal} onClose={() => setModal(null)} onConfirm={() => modal?.action ? confirmAction() : setModal(null)} onTripNameChange={(tripName) => setModal((current) => current ? { ...current, tripName, error: "" } : current)} busy={!!actionProgress} />
       <ActionProgress progress={actionProgress} />
       <ActionSuccess result={actionResult} onClose={() => setActionResult(null)} onOpenFolder={openDestination} openingError={openingError} />
     </main>
