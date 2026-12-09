@@ -760,7 +760,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
 
         first_destination = str(Path(moved_files[0]["destination"]).parent) if moved_files else ""
         summary = {"type": "complete", "action_type": action_type, "destination": first_destination,
-                   "trip_name": safe_name, "total": total, "moved": moved, "skipped": skipped,
+                   "destination_year": destination_year, "trip_name": safe_name, "total": total, "moved": moved, "skipped": skipped,
                    "failed": failed, "moved_files": moved_files, "undo_available": bool(undo_entries), "errors": errors}
         emit(summary)
         return summary
