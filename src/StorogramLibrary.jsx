@@ -186,7 +186,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
         } else if (result.action_type === "trash_duplicates" && Array.isArray(result.trashed_paths)) {
           const removed = new Set(result.trashed_paths);
           const removedBytes = (nextPlan.photo_records ? Array.from(removed).reduce((sum, path) => sum + (Number(nextPlan.photo_records[path]?.size_bytes) || 0), 0) : 0);
-          nextPlan = { ...nextPlan, buckets: {
+          const remainingRecords = Object.fromEntries(Object.entries(nextPlan.photo_records ?? {}).filter(([path]) => !removed.has(path)));
+          nextPlan = { ...nextPlan, photo_records: remainingRecords, buckets: {
             ...nextPlan.buckets,
             duplicates: (nextPlan.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
           }, duplicate_stats: {
