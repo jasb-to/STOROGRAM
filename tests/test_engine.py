@@ -29,7 +29,7 @@ class EnginePreviewTests(unittest.TestCase):
 class TripFolderTests(unittest.TestCase):
     def make_plan(self, root: Path, library_photo: Path, plan_file: Path):
         plan = {
-            "source_root": str(root / "originals"),
+            "source_root": str(root / "backup"),
             "buckets": {
                 "years": {"2025": [str(library_photo)]},
                 "best_shots": [],
@@ -90,6 +90,7 @@ class TripFolderTests(unittest.TestCase):
             organised = root / "organised"
             year_dir = organised / "2025"
             trip_dir = year_dir / "Dubai"
+            (root / "backup").mkdir()
             for folder in (originals, trip_dir):
                 folder.mkdir(parents=True, exist_ok=True)
             source = originals / "family.jpg"
@@ -111,12 +112,51 @@ class TripFolderTests(unittest.TestCase):
             self.assertEqual((trip_dir / "family.jpg").read_bytes(), b"existing trip photo")
             self.assertEqual((trip_dir / "family_1.jpg").read_bytes(), b"safe copy")
 
+    def test_trip_can_be_created_before_year_sort_and_is_preserved(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            originals = root / "originals"
+            backup = root / "backup"
+            destination = root / "organised"
+            for folder in (originals, backup, destination):
+                folder.mkdir()
+            source = originals / "holiday.jpg"
+            source.write_bytes(b"original phone/computer source")
+            library_copy = backup / "holiday.jpg"
+            library_copy.write_bytes(b"safe library copy")
+            plan_file = root / "library.json"
+            undo_log = root / "undo_log.json"
+            self.make_plan(root, library_copy, plan_file)
+
+            trip = engine.execute_sort_plan(
+                str(plan_file), "move_selected_to_trip", "", str(undo_log),
+                [str(library_copy)], "Rome"
+            )
+            pre_sort_trip = backup / "2025" / "Rome" / "holiday.jpg"
+            self.assertEqual(trip["moved"], 1)
+            self.assertTrue(pre_sort_trip.is_file())
+
+            year = engine.execute_sort_plan(
+                str(plan_file), "move_years", str(destination), str(undo_log)
+            )
+            organised_trip = destination / "2025" / "Rome" / "holiday.jpg"
+            self.assertEqual(year["moved"], 1)
+            self.assertTrue(organised_trip.is_file())
+            self.assertEqual(source.read_bytes(), b"original phone/computer source")
+
+            undo = engine.undo_last_sort(str(undo_log))
+            self.assertTrue(library_copy.is_file())
+            self.assertEqual(library_copy.read_bytes(), b"safe library copy")
+            self.assertEqual(source.read_bytes(), b"original phone/computer source")
+            self.assertFalse(undo["undo_available"])
+
     def test_invalid_trip_name_is_rejected_without_moving_files(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             originals = root / "originals"
             year_dir = root / "organised" / "2025"
             originals.mkdir()
+            (root / "backup").mkdir()
             year_dir.mkdir(parents=True)
             source = originals / "family.jpg"
             source.write_bytes(b"safe copy")
