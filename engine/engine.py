@@ -565,10 +565,15 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     if not source.is_relative_to(source_root):
                         raise ValueError("Source path is outside the original scanned folder.")
                     target = collision_safe_path(year_dir, source)
-                    shutil.move(str(source), str(target))
-                    moved_files.append({"source": str(source), "destination": str(target), "year": year})
                     undo_entries.append({"original_path": str(source), "moved_path": str(target)})
                     atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
+                    try:
+                        shutil.move(str(source), str(target))
+                    except Exception:
+                        undo_entries.pop()
+                        atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
+                        raise
+                    moved_files.append({"source": str(source), "destination": str(target), "year": year})
                     moved += 1
             except FileNotFoundError:
                 skipped += 1
@@ -672,10 +677,15 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     raise ValueError("The trip folder is a symbolic link.")
                 trip_dir.mkdir(exist_ok=True)
                 target = collision_safe_path(trip_dir, source)
-                shutil.move(str(source), str(target))
-                moved_files.append({"source": str(source), "destination": str(target), "year": year})
                 undo_entries.append({"original_path": str(source), "moved_path": str(target)})
                 atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                try:
+                    shutil.move(str(source), str(target))
+                except Exception:
+                    undo_entries.pop()
+                    atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                    raise
+                moved_files.append({"source": str(source), "destination": str(target), "year": year})
                 moved += 1
             except FileNotFoundError:
                 skipped += 1
