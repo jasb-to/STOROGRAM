@@ -799,6 +799,84 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
 
 
 
+def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
+    """Safely repair stale library paths using unique filename + recorded-size matches."""
+    plan_file = Path(plan_path).expanduser().resolve(strict=True)
+    search_root = Path(search_root_value).expanduser().resolve(strict=True)
+    if not plan_file.is_file() or not search_root.is_dir():
+        raise ValueError("Choose an existing photo folder to search.")
+    with plan_file.open("r", encoding="utf-8") as handle:
+        plan = json.load(handle)
+    buckets = plan.get("buckets")
+    if not isinstance(buckets, dict):
+        raise ValueError("The saved library has no photo buckets.")
+
+    all_paths = set()
+    years = buckets.get("years", {})
+    if isinstance(years, dict):
+        for paths in years.values():
+            if isinstance(paths, list): all_paths.update(p for p in paths if isinstance(p, str))
+    for key in ("best_shots", "duplicates", "screenshots"):
+        if isinstance(buckets.get(key), list): all_paths.update(p for p in buckets[key] if isinstance(p, str))
+    records = plan.get("photo_records", {}) if isinstance(plan.get("photo_records"), dict) else {}
+    missing = [path for path in all_paths if not Path(path).is_file()]
+    if not missing:
+        return {"type": "complete", "relinked": 0, "remaining_missing": 0, "plan": plan}
+
+    by_name_size = defaultdict(list)
+    by_name = defaultdict(list)
+    for candidate in discover_images(search_root):
+        try:
+            if candidate.is_symlink() or not candidate.is_file(): continue
+            resolved = str(candidate.resolve(strict=True))
+            by_name[candidate.name.casefold()].append(resolved)
+            by_name_size[(candidate.name.casefold(), candidate.stat().st_size)].append(resolved)
+        except OSError:
+            continue
+
+    mapping = {}
+    ambiguous = 0
+    for old_path in missing:
+        old = Path(old_path)
+        record = records.get(old_path, {}) if isinstance(records, dict) else {}
+        expected_size = record.get("size_bytes") if isinstance(record, dict) else None
+        candidates = by_name_size.get((old.name.casefold(), int(expected_size)), []) if expected_size is not None else []
+        if len(candidates) == 1:
+            mapping[old_path] = candidates[0]
+            continue
+        if len(candidates) > 1:
+            ambiguous += 1
+            continue
+        name_candidates = by_name.get(old.name.casefold(), [])
+        if expected_size is None and len(name_candidates) == 1:
+            mapping[old_path] = name_candidates[0]
+        elif len(name_candidates) > 1:
+            ambiguous += 1
+
+    if mapping:
+        for year, paths in list(years.items()) if isinstance(years, dict) else []:
+            years[year] = list(dict.fromkeys(mapping.get(path, path) for path in paths))
+        for key in ("best_shots", "duplicates", "screenshots"):
+            if isinstance(buckets.get(key), list):
+                buckets[key] = list(dict.fromkeys(mapping.get(path, path) for path in buckets[key]))
+        updated_records = {}
+        for old_path, record in records.items():
+            new_path = mapping.get(old_path, old_path)
+            if isinstance(record, dict): record["path"] = new_path
+            updated_records[new_path] = record
+        plan["photo_records"] = updated_records
+        library_meta = plan.setdefault("_library", {})
+        if isinstance(library_meta, dict):
+            roots = library_meta.setdefault("source_roots", [])
+            if isinstance(roots, list) and str(search_root) not in roots:
+                roots.append(str(search_root))
+        atomic_write_json(plan_file, plan)
+
+    remaining = sum(1 for path in all_paths if not Path(mapping.get(path, path)).is_file())
+    return {"type": "complete", "relinked": len(mapping), "remaining_missing": remaining,
+            "ambiguous": ambiguous, "plan": plan}
+
+
 def create_preview(source_value: str, preview_dir_value: str) -> dict:
     """Create a browser-safe JPEG preview in the app cache without changing the source."""
     source = Path(source_value).expanduser().resolve(strict=True)
@@ -958,6 +1036,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--trip-name", default="", help="Name of the destination trip folder")
     parser.add_argument("--make-preview", help="Create a browser-safe cached JPEG preview for one photo")
     parser.add_argument("--preview-dir", help="Directory for cached JPEG previews")
+    parser.add_argument("--relink-library", help="Repair missing paths in a saved library JSON file")
+    parser.add_argument("--search-root", help="Folder to search when relinking library photos")
     parser.add_argument(
         "--output",
         default="sort_plan.json",
@@ -980,6 +1060,17 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.relink_library:
+        if not args.search_root:
+            warn("--search-root is required with --relink-library")
+            return 2
+        try:
+            emit(relink_library_paths(args.relink_library, args.search_root))
+            return 0
+        except Exception as exc:
+            warn(f"Could not relink library photos: {exc}")
+            return 1
+
     if args.make_preview:
         if not args.preview_dir:
             warn("--preview-dir is required with --make-preview")
