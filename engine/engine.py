@@ -607,14 +607,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         if moved_files:
             path_mapping = {item["source"]: item["destination"] for item in moved_files}
             for year, paths in list(years.items()):
-                years[year] = [path for path in paths if path not in path_mapping]
-            years.setdefault(destination_year, [])
-            years[destination_year] = list(dict.fromkeys(
-                years[destination_year] + [item["destination"] for item in moved_files]
-            ))
+                years[year] = [path_mapping.get(path, path) for path in paths]
             for key in ("best_shots", "duplicates", "screenshots"):
                 if isinstance(buckets.get(key), list):
                     buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+            records = plan.get("photo_records", {})
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
@@ -743,11 +740,14 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         if moved_files:
             path_mapping = {item["source"]: item["destination"] for item in moved_files}
             for year, paths in list(years.items()):
-                years[year] = [path_mapping.get(path, path) for path in paths]
+                years[year] = [path for path in paths if path not in path_mapping]
+            years.setdefault(destination_year, [])
+            years[destination_year] = list(dict.fromkeys(
+                years[destination_year] + [item["destination"] for item in moved_files]
+            ))
             for key in ("best_shots", "duplicates", "screenshots"):
                 if isinstance(buckets.get(key), list):
                     buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
-            records = plan.get("photo_records", {})
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
