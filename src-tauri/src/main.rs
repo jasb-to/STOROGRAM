@@ -11,6 +11,33 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 
+
+/// Resolve the standalone bundled engine for production builds, while retaining
+/// the source-Python bridge for local development.
+fn engine_command(app: &AppHandle) -> Result<Command, String> {
+    let executable_name = if cfg!(windows) { "storogram-engine.exe" } else { "storogram-engine" };
+    if let Ok(resources) = app.path().resource_dir() {
+        let bundled = resources.join("engine").join(executable_name);
+        if bundled.is_file() {
+            return Ok(Command::new(bundled));
+        }
+    }
+
+    let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("Could not resolve the project root")?;
+    let script = project_root.join("engine").join("engine.py");
+    if !script.is_file() {
+        return Err("The bundled STOROGRAM photo engine is missing. Reinstall the application.".into());
+    }
+    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| {
+        if cfg!(windows) { "python".into() } else { "python3".into() }
+    });
+    let mut command = Command::new(&python);
+    command.arg(script);
+    Ok(command)
+}
+
 fn emit_json(app: &AppHandle, event: &str, payload: Value) {
     if let Err(error) = app.emit(event, payload) {
         eprintln!("Could not emit {event}: {error}");
@@ -48,25 +75,11 @@ fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<
         return Err("The selected path is not a folder.".into());
     }
 
-    // Development bridge: resolve the Python engine from the repository.
-    // For packaged builds, bundle the engine and its Python runtime as a Tauri sidecar.
-    let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("Could not resolve the project root")?;
-    let engine = project_root.join("engine").join("engine.py");
-    if !engine.is_file() {
-        return Err(format!("Python engine not found at {}", engine.display()));
-    }
-
     let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&cache_dir).map_err(|e| format!("Could not create app cache: {e}"))?;
     let output_path = cache_dir.join("sort_plan.json");
-    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| {
-        if cfg!(windows) { "python".into() } else { "python3".into() }
-    });
 
-    let mut child = Command::new(&python)
-        .arg(&engine)
+    let mut child = engine_command(&app)?
         .arg(&folder)
         .arg("--output")
         .arg(&output_path)
@@ -75,7 +88,7 @@ fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Could not start Python ({python}): {e}. Install Python and engine/requirements.txt."))?;
+        .map_err(|e| format!("Could not start the STOROGRAM photo engine: {e}"))?;
 
     let stdout = child.stdout.take().ok_or("Could not read Python stdout")?;
     let stderr = child.stderr.take().ok_or("Could not read Python stderr")?;
@@ -188,18 +201,7 @@ fn run_file_actions(
         PathBuf::new()
     };
 
-    let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("Could not resolve the project root")?;
-    let engine = project_root.join("engine").join("engine.py");
-    if !engine.is_file() {
-        return Err(format!("Python engine not found at {}", engine.display()));
-    }
-    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| {
-        if cfg!(windows) { "python".into() } else { "python3".into() }
-    });
-
-    let mut command = Command::new(&python);
+    let mut command = engine_command(&app)?;
     let undo_log = app.path().app_data_dir().map_err(|e| e.to_string())?.join("undo_log.json");
     command.arg(&engine)
         .arg("--action").arg(&action_type)
@@ -216,7 +218,7 @@ fn run_file_actions(
     }
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Could not start Python ({python}): {e}. Install Python and engine/requirements.txt."))?;
+        .map_err(|e| format!("Could not start the STOROGRAM photo engine: {e}"))?;
 
     let stdout = child.stdout.take().ok_or("Could not read Python stdout")?;
     let stderr = child.stderr.take().ok_or("Could not read Python stderr")?;
@@ -307,10 +309,7 @@ fn run_undo_last_sort(app: AppHandle) -> Result<Value, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let undo_log = data_dir.join("undo_log.json");
     if !undo_log.is_file() { return Err("There is no recent year-folder sort to undo.".into()); }
-    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("Could not resolve project root")?;
-    let engine = project_root.join("engine").join("engine.py");
-    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() });
-    let output = Command::new(&python).arg(&engine).arg("--undo-last-sort").arg("--undo-log").arg(&undo_log)
+    let output = engine_command(&app)?.arg("--undo-last-sort").arg("--undo-log").arg(&undo_log)
         .output().map_err(|e| format!("Could not start undo: {e}"))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).to_string());
@@ -607,13 +606,10 @@ fn run_folder_copy(app: &AppHandle, source: &str, destination: &str) -> Result<(
     let source_path = PathBuf::from(source.trim()).canonicalize().map_err(|e| format!("Could not open source folder: {e}"))?;
     let destination_path = PathBuf::from(destination.trim()).canonicalize().map_err(|e| format!("Could not open backup folder: {e}"))?;
     if !source_path.is_dir() || !destination_path.is_dir() { return Err("Source and backup destinations must both be existing folders.".into()); }
-    let project_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("Could not resolve project root")?;
-    let engine = project_root.join("engine").join("engine.py");
-    let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() });
-    let mut child = Command::new(&python).arg(&engine).arg("--copy-source").arg(&source_path)
+    let mut child = engine_command(app)?.arg("--copy-source").arg(&source_path)
         .arg("--destination").arg(&destination_path).arg("--progress-every").arg("1")
         .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
-        .map_err(|e| format!("Could not start Python ({python}): {e}"))?;
+        .map_err(|e| format!("Could not start the STOROGRAM photo engine: {e}"))?;
     let stdout = child.stdout.take().ok_or("Could not read copy progress")?;
     let stderr = child.stderr.take().ok_or("Could not read copy diagnostics")?;
     let app_progress = app.clone();
