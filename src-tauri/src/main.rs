@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager};
 fn engine_command(app: &AppHandle) -> Result<Command, String> {
     let executable_name = if cfg!(windows) { "storogram-engine.exe" } else { "storogram-engine" };
     if let Ok(resources) = app.path().resource_dir() {
-        let bundled = resources.join("engine").join(executable_name);
+        let bundled = resources.join(executable_name);
         if bundled.is_file() {
             return Ok(Command::new(bundled));
         }
