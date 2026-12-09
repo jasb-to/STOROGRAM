@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles } from "lucide-react";
+import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles, Undo2 } from "lucide-react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -143,6 +143,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const [actionProgress, setActionProgress] = useState(null);
   const [actionResult, setActionResult] = useState(null);
   const [openingError, setOpeningError] = useState("");
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState("");
 
 
   useEffect(() => {
@@ -169,15 +171,27 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
             screenshots: remap(nextPlan.buckets?.screenshots),
             duplicates: remap(nextPlan.buckets?.duplicates)
           }};
+          const remappedRecords = {};
+          Object.entries(nextPlan.photo_records ?? {}).forEach(([path, record]) => {
+            const nextPath = movedMap.get(path) ?? path;
+            remappedRecords[nextPath] = { ...record, path: nextPath };
+          });
+          nextPlan.photo_records = remappedRecords;
+          nextPlan._undo_available = Number(result.moved) > 0;
           nextPhotos = (workingPhotosRef.current ?? []).map((photo) => {
             const nextPath = movedMap.get(photo.path);
             return nextPath ? { ...photo, id: nextPath, path: nextPath, src: convertFileSrc(nextPath) } : photo;
           });
         } else if (result.action_type === "trash_duplicates" && Array.isArray(result.trashed_paths)) {
           const removed = new Set(result.trashed_paths);
+          const removedBytes = (nextPlan.photo_records ? Array.from(removed).reduce((sum, path) => sum + (Number(nextPlan.photo_records[path]?.size_bytes) || 0), 0) : 0);
           nextPlan = { ...nextPlan, buckets: {
             ...nextPlan.buckets,
             duplicates: (nextPlan.buckets?.duplicates ?? []).filter((path) => !removed.has(path))
+          }, duplicate_stats: {
+            ...(nextPlan.duplicate_stats ?? {}),
+            trashed_count: Number(nextPlan.duplicate_stats?.trashed_count || 0) + removed.size,
+            trashed_bytes: Number(nextPlan.duplicate_stats?.trashed_bytes || 0) + removedBytes
           }};
           nextPhotos = (workingPhotosRef.current ?? []).filter((photo) => !removed.has(photo.path));
         }
@@ -268,6 +282,46 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     }
   };
 
+  const undoLastSort = async () => {
+    setUndoError("");
+    setUndoBusy(true);
+    try {
+      const result = await invoke("undo_last_sort");
+      const mapping = new Map((result.restored_files ?? []).map((item) => [item.source, item.destination]));
+      const remap = (paths) => Array.isArray(paths) ? paths.map((path) => mapping.get(path) ?? path) : paths;
+      const current = planRef.current;
+      const nextRecords = {};
+      Object.entries(current.photo_records ?? {}).forEach(([path, record]) => {
+        const restoredPath = mapping.get(path) ?? path;
+        nextRecords[restoredPath] = { ...record, path: restoredPath };
+      });
+      const nextPlan = { ...current, photo_records: nextRecords, _undo_available: !!result.undo_available, buckets: {
+        ...current.buckets,
+        years: Object.fromEntries(Object.entries(current.buckets?.years ?? {}).map(([year, paths]) => [year, remap(paths)])),
+        best_shots: remap(current.buckets?.best_shots),
+        screenshots: remap(current.buckets?.screenshots),
+        duplicates: remap(current.buckets?.duplicates)
+      }};
+      const nextPhotos = (workingPhotosRef.current ?? []).map((photo) => {
+        const restoredPath = mapping.get(photo.path);
+        return restoredPath ? { ...photo, id: restoredPath, path: restoredPath, src: convertFileSrc(restoredPath) } : photo;
+      });
+      planRef.current = nextPlan;
+      workingPhotosRef.current = nextPhotos;
+      setWorkingPlan(nextPlan);
+      setWorkingPhotos(nextPhotos);
+      const saved = await invoke("save_library", { plan: nextPlan });
+      planRef.current = saved;
+      setWorkingPlan(saved);
+      onPlanChange?.(saved);
+      setActionResult({ action_type: "undo_sort", restored: result.restored, failed: result.failed, skipped: result.skipped });
+    } catch (error) {
+      setUndoError(String(error));
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
   const openDestination = async () => {
     if (!actionResult?.destination) return;
     setOpeningError("");
@@ -300,12 +354,14 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
         </aside>
 
         <section className="relative flex min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
+            {workingPlan?._undo_available && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5EDE1] bg-[#F5F9F2] px-4 py-3"><div className="flex items-center gap-2 text-xs font-bold text-[#71866D]"><Undo2 size={16}/> Just moved photos? You can put them back.</div><button type="button" disabled={undoBusy} onClick={undoLastSort} className="rounded-xl bg-white px-4 py-2 text-xs font-extrabold text-[#648F62] shadow-sm disabled:opacity-50">{undoBusy ? "Undoing…" : "Undo this sort"}</button>{undoError && <p className="w-full text-xs font-bold text-[#B56E61]">{undoError}</p>}</div>}
           <div className="flex shrink-0 items-center justify-between gap-4 px-5 pb-4 pt-6 sm:px-8 sm:pt-8">
             <div className="min-w-0"><div className="flex items-center gap-2 text-[10px] font-extrabold tracking-[1.2px] text-[#A2A8AF]"><span>LIBRARY</span><span>/</span><span className="truncate">{activeItem.label.toUpperCase()}</span></div><h1 className="mt-1 truncate text-2xl font-black tracking-[-1px] text-[#343943] sm:text-[30px]">{activeItem.label}</h1><p className="mt-1 text-xs font-semibold text-[#9AA1A9]">{visiblePhotos.length.toLocaleString()} {visiblePhotos.length === 1 ? "photo" : "photos"}</p></div>
             <div className="flex shrink-0 items-center gap-2">{onBack && <button type="button" onClick={onBack} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><ChevronLeft size={16} /> Back</button>}<button type="button" onClick={selectVisible} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><CheckSquare size={15} /><span className="hidden sm:inline">Select all</span></button></div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
+          <div className="px-5 pb-4 sm:px-8">
             {visiblePhotos.length ? <div className="columns-2 gap-3 sm:columns-3 sm:gap-4 xl:columns-4 2xl:columns-5">
               {visiblePhotos.map((photo) => <PhotoTile key={photo.id} photo={photo} selected={selectedIds.includes(photo.id)} markedForReview={reviewIds.includes(photo.id)} onToggle={toggleSelected} onMarkReview={(id) => setReviewIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} reducedMotion={reducedMotion} />)}
             </div> : <div className="flex min-h-[360px] flex-col items-center justify-center text-center"><div className="flex h-16 w-16 items-center justify-center rounded-[24px] bg-white text-[#A5B69F] shadow-sm"><Images size={28} /></div><h2 className="mt-4 text-lg font-black text-[#505761]">Nothing here just yet</h2><p className="mt-1 max-w-xs text-xs font-semibold leading-5 text-[#A0A6AE]">This category doesn't contain any photos from the current scan.</p></div>}
