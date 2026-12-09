@@ -23,12 +23,15 @@ fn engine_command(app: &AppHandle) -> Result<Command, String> {
         }
     }
 
+    if !cfg!(debug_assertions) {
+        return Err("The bundled STOROGRAM photo engine is missing. This installer is incomplete; please reinstall or contact support.".into());
+    }
     let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("Could not resolve the project root")?;
     let script = project_root.join("engine").join("engine.py");
     if !script.is_file() {
-        return Err("The bundled STOROGRAM photo engine is missing. Reinstall the application.".into());
+        return Err("The development photo engine could not be found in engine/engine.py.".into());
     }
     let python = std::env::var("STOROGRAM_PYTHON").unwrap_or_else(|_| {
         if cfg!(windows) { "python".into() } else { "python3".into() }
