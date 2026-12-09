@@ -558,6 +558,18 @@ fn load_library(app: AppHandle) -> Result<Option<Value>, String> {
 }
 
 #[tauri::command]
+fn refresh_photo_preview(app: AppHandle, path: String) -> Result<String, String> {
+    let file = PathBuf::from(path.trim()).canonicalize()
+        .map_err(|e| format!("Photo file is missing or unavailable: {e}"))?;
+    if !file.is_file() {
+        return Err("The photo file is no longer present at its saved library location.".into());
+    }
+    app.asset_protocol_scope().allow_file(file.clone())
+        .map_err(|e| format!("Could not grant preview access to this photo: {e}"))?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn save_library(app: AppHandle, mut plan: Value) -> Result<Value, String> {
     let path = library_file(&app)?;
     let count = path_list(&plan).len();
@@ -634,7 +646,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, undo_last_sort, load_library, save_library, set_backup_destination, import_and_analyze])
+        .invoke_handler(tauri::generate_handler![analyze_photos, execute_file_actions, undo_last_sort, load_library, refresh_photo_preview, save_library, set_backup_destination, import_and_analyze])
         .run(tauri::generate_context!())
         .expect("error while running STOROGRAM");
 }
