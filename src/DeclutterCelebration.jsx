@@ -10,8 +10,7 @@ function formatBytes(bytes) {
 export default function DeclutterCelebration({ plan, onOpenLibrary, onReplay }) {
   const reducedMotion = useReducedMotion();
   const records = plan?.photo_records ?? {};
-  const duplicatePaths = plan?.buckets?.duplicates ?? [];
-  const duplicateBytes = duplicatePaths.reduce((sum, path) => sum + (Number(records[path]?.size_bytes) || 0), 0);
+  const duplicateBytes = Number(plan?.duplicate_stats?.identified_bytes ?? 0);
   const groups = Number(plan?.duplicate_stats?.groups_identified ?? plan?.duplicate_groups ?? 0);
   const photos = Number(plan?.total_found ?? plan?.total_processed ?? 0);
   const screenshots = Object.values(records).filter((record) => record?.is_screenshot).length;
@@ -23,7 +22,7 @@ export default function DeclutterCelebration({ plan, onOpenLibrary, onReplay }) 
     <p className="mt-2 text-sm font-semibold text-[#969CA4]">Your memories are ready to explore.</p>
     <div className="mt-8 grid w-full grid-cols-1 gap-3 text-left sm:grid-cols-3">
       <div className="rounded-2xl bg-[#F6F8F4] p-4"><Camera size={18} className="text-[#78A875]"/><div className="mt-3 text-2xl font-black tabular-nums text-[#424A43]">{photos.toLocaleString()}</div><div className="mt-1 text-[10px] font-extrabold text-[#8D978C]">PHOTOS DISCOVERED</div></div>
-      <div className="rounded-2xl bg-[#F7F5F1] p-4"><Copy size={18} className="text-[#B28D62]"/><div className="mt-3 text-2xl font-black tabular-nums text-[#424A43]">{groups.toLocaleString()}</div><div className="mt-1 text-[10px] font-extrabold text-[#8D978C]">DUPLICATE GROUPS FOUND</div><div className="mt-1 text-[10px] font-semibold text-[#A19A8D]">{formatBytes(duplicateBytes)} identified — not reclaimed</div></div>
+      <div className="rounded-2xl bg-[#F7F5F1] p-4"><Copy size={18} className="text-[#B28D62]"/><div className="mt-3 text-2xl font-black tabular-nums text-[#424A43]">{groups.toLocaleString()}</div><div className="mt-1 text-[10px] font-extrabold text-[#8D978C]">DUPLICATE GROUPS FOUND</div><div className="mt-1 text-[10px] font-semibold text-[#A19A8D]">{formatBytes(duplicateBytes)} in extra copies identified — not reclaimed</div></div>
       <div className="rounded-2xl bg-[#F3F6F9] p-4"><Image size={18} className="text-[#829DB8]"/><div className="mt-3 text-2xl font-black tabular-nums text-[#424A43]">{screenshots.toLocaleString()}</div><div className="mt-1 text-[10px] font-extrabold text-[#8D978C]">SCREENSHOTS FOUND</div></div>
     </div>
     <button type="button" onClick={onOpenLibrary} className="mt-8 inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-4 text-sm font-extrabold text-white shadow-[0_12px_24px_rgba(95,145,91,.2)] transition hover:-translate-y-0.5 hover:bg-[#679765]">View Your Organized Memories <ArrowRight size={18}/></button>
