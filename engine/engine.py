@@ -636,13 +636,13 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             if not year:
                 raise ValueError("A selected photo is not part of the saved year folders. Refresh the library and try again.")
             raw_source = Path(raw_path).expanduser()
-            if raw_source.is_symlink():
-                raise ValueError("Symbolic-link photos cannot be moved into a trip.")
+            if raw_source.is_symlink() or raw_source.parent.is_symlink():
+                raise ValueError("Symbolic-link photos or year folders cannot be moved into a trip.")
+            if raw_source.parent.name != year:
+                raise ValueError("Trip Folders can only move photos already inside their matching year folder. Sort into year folders first.")
             source = raw_source.resolve(strict=True)
             if not source.is_file() or source.parent.name != year:
                 raise ValueError("Trip Folders can only move photos already inside their matching year folder. Sort into year folders first.")
-            if source.parent.is_symlink():
-                raise ValueError("A year folder is a symbolic link and cannot be used.")
             jobs.append((year, source))
 
         total = len(jobs)
