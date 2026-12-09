@@ -895,6 +895,11 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
 
 def create_preview(source_value: str, preview_dir_value: str) -> dict:
     """Create a browser-safe JPEG preview in the app cache without changing the source."""
+    try:
+        import pillow_heif  # type: ignore
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
     source = Path(source_value).expanduser().resolve(strict=True)
     if not source.is_file():
         raise ValueError("The selected photo is not a regular file.")
