@@ -28,10 +28,23 @@ function collectMemory(plan) {
     return matches[0];
   }
   const quality = Object.values(records).filter((record) => record?.path && Number.isFinite(record.sharpness));
-  if (!quality.length) return null;
-  quality.sort((a, b) => (b.sharpness || 0) - (a.sharpness || 0));
-  const pool = quality.slice(0, Math.min(12, quality.length));
-  return { ...pool[Math.floor(Math.random() * pool.length)], fallback: true };
+  if (quality.length) {
+    quality.sort((a, b) => (b.sharpness || 0) - (a.sharpness || 0));
+    const pool = quality.slice(0, Math.min(12, quality.length));
+    return { ...pool[Math.floor(Math.random() * pool.length)], fallback: true };
+  }
+  // Older saved libraries may pre-date photo_records. Their Best Shots bucket
+  // was already selected by the engine's sharpness heuristic.
+  const legacyBest = plan?.buckets?.best_shots ?? [];
+  const allPaths = [...new Set([
+    ...legacyBest,
+    ...Object.values(plan?.buckets?.years ?? {}).flat(),
+    ...(plan?.buckets?.screenshots ?? []),
+    ...(plan?.buckets?.duplicates ?? [])
+  ])];
+  const legacyPool = legacyBest.length ? legacyBest : allPaths;
+  if (!legacyPool.length) return null;
+  return { path: legacyPool[Math.floor(Math.random() * legacyPool.length)], fallback: true };
 }
 
 function getLibraryStats(plan) {
