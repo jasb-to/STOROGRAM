@@ -584,6 +584,23 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     "skipped": skipped, "failed": failed,
                     "percent": round(index / total * 100, 2) if total else 100,
                 })
+        if moved_files:
+            path_mapping = {item["source"]: item["destination"] for item in moved_files}
+            for year, paths in list(years.items()):
+                years[year] = [path_mapping.get(path, path) for path in paths]
+            for key in ("best_shots", "duplicates", "screenshots"):
+                if isinstance(buckets.get(key), list):
+                    buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+            records = plan.get("photo_records", {})
+            if isinstance(records, dict):
+                remapped_records = {}
+                for old_path, record in records.items():
+                    new_path = path_mapping.get(old_path, old_path)
+                    if isinstance(record, dict):
+                        record["path"] = new_path
+                    remapped_records[new_path] = record
+                plan["photo_records"] = remapped_records
+            atomic_write_json(plan_file, plan)
         summary = {"type": "complete", "action_type": action_type, "destination": str(destination_root),
                    "total": total, "moved": moved, "skipped": skipped, "failed": failed, "moved_files": moved_files, "undo_available": bool(moved_files), "errors": errors}
         emit(summary)
