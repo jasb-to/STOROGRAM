@@ -682,6 +682,12 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         for year, _source in resolved_jobs:
             year_counts[year] += 1
         destination_year = sorted(year_counts, key=lambda year: (-year_counts[year], -int(year)))[0]
+        majority_source = next(source for year, source in resolved_jobs if year == destination_year)
+        majority_year_dir = next(
+            (parent for parent in (majority_source.parent, *majority_source.parent.parents)
+             if parent.name == destination_year),
+            source_root / destination_year,
+        )
         jobs = [(destination_year, source) for _year, source in resolved_jobs]
         total = len(jobs)
         emit({"type": "start", "stage": "move_selected_to_trip", "total": total})
@@ -701,9 +707,7 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
 
         for index, (year, source) in enumerate(jobs, start=1):
             try:
-                year_dir = next((parent for parent in (source.parent, *source.parent.parents) if parent.name == year), None)
-                if year_dir is None:
-                    year_dir = source_root / year
+                year_dir = majority_year_dir
                 if year_dir.is_symlink():
                     raise ValueError("The year folder is a symbolic link.")
                 year_dir.mkdir(parents=True, exist_ok=True)
