@@ -530,6 +530,17 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         if destination_root == source_root or destination_root.is_relative_to(source_root) or source_root.is_relative_to(destination_root):
             raise ValueError("Choose a destination folder separate from (and outside) the original photo folder.")
         destination_root.mkdir(parents=True, exist_ok=True)
+        trusted_roots = [source_root]
+        library_meta = plan.get("_library", {})
+        if isinstance(library_meta, dict) and isinstance(library_meta.get("source_roots"), list):
+            for root_value in library_meta["source_roots"]:
+                if isinstance(root_value, str) and root_value:
+                    try:
+                        root_path = Path(root_value).expanduser().resolve(strict=True)
+                        if root_path.is_dir() and root_path not in trusted_roots:
+                            trusted_roots.append(root_path)
+                    except OSError:
+                        continue
         jobs = []
         for year, paths in sorted(years.items(), reverse=True):
             if not isinstance(year, str) or not (len(year) == 4 and year.isdigit()):
@@ -562,8 +573,8 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 if source.parent == year_dir.resolve():
                     skipped += 1
                 else:
-                    if not source.is_relative_to(source_root):
-                        raise ValueError("Source path is outside the original scanned folder.")
+                    if not any(source.is_relative_to(root) for root in trusted_roots):
+                        raise ValueError("Source path is outside the folders scanned into this library.")
                     source_year_dir = next((parent for parent in (source.parent, *source.parent.parents) if parent.name == year), None)
                     relative_path = source.relative_to(source_year_dir) if source_year_dir else Path(source.name)
                     target_dir = year_dir / relative_path.parent
