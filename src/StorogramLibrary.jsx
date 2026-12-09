@@ -40,14 +40,40 @@ function buildLibraryPhotos(photos = [], plan = {}) {
 function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, reducedMotion }) {
   const [loaded, setLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const [previewSrc, setPreviewSrc] = useState(photo.src);
+  const [previewRetry, setPreviewRetry] = useState(0);
+  const [previewError, setPreviewError] = useState("");
+  useEffect(() => {
+    setLoaded(false);
+    setImageFailed(false);
+    setPreviewSrc(photo.src);
+    setPreviewRetry(0);
+    setPreviewError("");
+  }, [photo.path, photo.src]);
+  const retryPreview = async () => {
+    if (previewRetry > 0) {
+      setLoaded(true);
+      setImageFailed(true);
+      return;
+    }
+    setPreviewRetry(1);
+    try {
+      const resolvedPath = await invoke("refresh_photo_preview", { path: photo.path });
+      setPreviewSrc(convertFileSrc(resolvedPath) + "?preview-retry=" + Date.now());
+    } catch (error) {
+      setPreviewError(String(error));
+      setLoaded(true);
+      setImageFailed(true);
+    }
+  };
   return (
     <article
       className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
       <div className="relative overflow-hidden rounded-[15px] bg-[#ECEEF0]">
         {!loaded && <div className="absolute inset-0 min-h-32 animate-pulse bg-[#ECEEF0]" />}
-        <img src={photo.src} alt="" loading={photo.order < 8 ? "eager" : "lazy"} fetchPriority={photo.order < 4 ? "high" : "auto"} decoding="async" draggable="false" onLoad={() => { setLoaded(true); setImageFailed(false); }} onError={() => { setLoaded(true); setImageFailed(true); }}
+        <img key={previewSrc} src={previewSrc} alt="" loading={photo.order < 8 ? "eager" : "lazy"} fetchPriority={photo.order < 4 ? "high" : "auto"} decoding="async" draggable="false" onLoad={() => { setLoaded(true); setImageFailed(false); }} onError={retryPreview}
           className={"block h-auto max-h-[520px] min-h-24 w-full select-none object-cover " + (imageFailed ? "hidden" : "")} />
-        {imageFailed && <div className="flex min-h-36 flex-col items-center justify-center gap-2 bg-[#F3F4F1] px-3 text-center"><Images size={22} className="text-[#A7B0A2]"/><span className="text-[10px] font-extrabold text-[#8D9689]">Preview unavailable</span><span className="max-w-full break-all text-[9px] font-semibold text-[#A4AAA1]">{photo.path.split(/[\\/]/).pop()}</span></div>}
+        {imageFailed && <div className="flex min-h-36 flex-col items-center justify-center gap-2 bg-[#F3F4F1] px-3 text-center"><Images size={22} className="text-[#A7B0A2]"/><span className="text-[10px] font-extrabold text-[#8D9689]">{previewError.includes("missing") || previewError.includes("no such file") || previewError.includes("not present") ? "Photo file not found" : "Preview unavailable"}</span><span className="max-w-full break-all text-[9px] font-semibold text-[#A4AAA1]">{photo.path.split(/[\\/]/).pop()}</span>{previewError && <span title={previewError} className="max-w-full break-all text-[8px] text-[#B17A70]">{previewError}</span>}</div>}
         <div className={"absolute inset-x-0 top-0 flex items-center justify-between p-2 transition-opacity " + (selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
           <button type="button" aria-label={selected ? "Deselect photo" : "Select photo"} onClick={() => onToggle(photo.id)}
             className={"flex h-8 w-8 items-center justify-center rounded-xl border shadow-sm backdrop-blur " + (selected ? "border-[#78A875] bg-[#78A875] text-white" : "border-white/90 bg-white/90 text-[#6F9870]")}>
