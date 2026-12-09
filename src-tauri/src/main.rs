@@ -618,7 +618,9 @@ fn run_relink_library_paths(app: AppHandle, folder_path: String) -> Result<Value
         "plan": plan,
         "relinked": event.get("relinked").and_then(Value::as_u64).unwrap_or(0),
         "remaining_missing": event.get("remaining_missing").and_then(Value::as_u64).unwrap_or(0),
-        "ambiguous": event.get("ambiguous").and_then(Value::as_u64).unwrap_or(0)
+        "ambiguous": event.get("ambiguous").and_then(Value::as_u64).unwrap_or(0),
+        "summary": event.get("summary").and_then(Value::as_str)
+            .unwrap_or("Photo recovery completed. Check the relinked and remaining-missing counts.")
     }))
 }
 
