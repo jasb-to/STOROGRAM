@@ -668,7 +668,9 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
 
         for index, (year, source) in enumerate(jobs, start=1):
             try:
-                year_dir = source.parent if source.parent.name == year else source_root / year
+                year_dir = next((parent for parent in (source.parent, *source.parent.parents) if parent.name == year), None)
+                if year_dir is None:
+                    year_dir = source_root / year
                 if year_dir.is_symlink():
                     raise ValueError("The year folder is a symbolic link.")
                 year_dir.mkdir(parents=True, exist_ok=True)
@@ -676,6 +678,9 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 if trip_dir.is_symlink():
                     raise ValueError("The trip folder is a symbolic link.")
                 trip_dir.mkdir(exist_ok=True)
+                if source.parent == trip_dir:
+                    skipped += 1
+                    continue
                 target = collision_safe_path(trip_dir, source)
                 undo_entries.append({"original_path": str(source), "moved_path": str(target)})
                 atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
