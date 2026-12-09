@@ -39,6 +39,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
+      - name: Generate STOROGRAM platform icons
+        run: npm run tauri -- icon src-tauri/icons/icon.svg --output src-tauri/icons
+
       - name: Install photo engine dependencies, tests and packager
         run: python -m pip install -r engine/requirements.txt pyinstaller pytest
 
