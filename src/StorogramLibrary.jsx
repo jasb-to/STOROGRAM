@@ -243,6 +243,12 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const duplicateCount = workingPlan?.buckets?.duplicates?.length ?? libraryPhotos.filter((photo) => photo.isDuplicate).length;
   const screenshotCount = workingPlan?.buckets?.screenshots?.length ?? libraryPhotos.filter((photo) => photo.isScreenshot).length;
   const selectedCount = selectedIds.filter((id) => visiblePhotos.some((photo) => photo.id === id)).length;
+  const selectedVisiblePhotos = visiblePhotos.filter((photo) => selectedIds.includes(photo.id));
+  const tripSelectionReady = selectedVisiblePhotos.length > 0 && selectedVisiblePhotos.every((photo) => {
+    const year = String(photo.year || "");
+    const parentFolder = photo.path.split(/[\\/]/).slice(-2, -1)[0];
+    return /^\\d{4}$/.test(year) && parentFolder === year && (workingPlan?.buckets?.years?.[year] ?? []).includes(photo.path);
+  });
 
   const toggleSelected = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const selectVisible = () => setSelectedIds((current) => {
@@ -389,9 +395,9 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
 
           <div className="absolute inset-x-0 bottom-0 z-20 border-t border-white/90 bg-white/90 px-5 py-4 shadow-[0_-8px_30px_rgba(40,45,55,.07)] backdrop-blur-xl sm:px-8">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-              <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : category.startsWith("year:") ? "Arrange your collection into year folders." : "Select photos to prepare a future action."}</div></div>
+              <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : category.startsWith("year:") ? "Arrange your collection into year folders." : selectedCount && !tripSelectionReady ? "Trip folders are available for photos already arranged into year folders." : "Select photos to prepare a future action."}</div></div>
               <div className="flex shrink-0 items-center gap-2">
-                {selectedCount > 0 && category !== "extras" && <button type="button" onClick={requestTripFolder}
+                {tripSelectionReady && category !== "extras" && <button type="button" onClick={requestTripFolder}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#DDE8D9] bg-white px-3 py-3 text-[11px] font-extrabold text-[#648F62] shadow-sm transition hover:bg-[#F5F9F2] sm:px-4">
                   <Folder size={15} /><span>Make Trip Folder</span>
                 </button>}
