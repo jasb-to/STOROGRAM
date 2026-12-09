@@ -65,7 +65,7 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
   );
 }
 
-function ConfirmModal({ config, onClose, onConfirm, busy }) {
+function ConfirmModal({ config, onClose, onConfirm, onTripNameChange, busy }) {
   if (!config) return null;
   return (
     <AnimatePresence>
@@ -76,7 +76,8 @@ function ConfirmModal({ config, onClose, onConfirm, busy }) {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FFF2E8] text-[#C18A58]"><AlertTriangle size={25} /></div>
           <h2 id="library-modal-title" className="mt-4 text-xl font-black text-[#343943]">{config.title}</h2>
           <p className="mt-2 text-sm font-semibold leading-6 text-[#9299A1]">{config.message}</p>
-          <p className="mt-3 rounded-2xl bg-[#F5F6F3] px-4 py-3 text-xs font-bold leading-5 text-[#788174]">{config.action === "trash_duplicates" ? "The identified duplicate copies will be moved to your operating system Trash/Recycle Bin. The retained copies will stay where they are." : "Photos listed in every year bucket will be moved into matching year folders inside the destination you choose. Existing files will never be overwritten."}</p>
+          <p className="mt-3 rounded-2xl bg-[#F5F6F3] px-4 py-3 text-xs font-bold leading-5 text-[#788174]">{config.action === "trash_duplicates" ? "The identified duplicate copies will be moved to your operating system Trash/Recycle Bin. The retained copies will stay where they are." : config.action === "move_selected_to_trip" ? "Only selected library copies will move into a new subfolder inside their existing year folders. Your original source photos will not be changed. Existing files will never be overwritten." : "Photos listed in every year bucket will be moved into matching year folders inside the destination you choose. Existing files will never be overwritten."}</p>
+          {config.action === "move_selected_to_trip" && <label className="mt-4 block text-left text-xs font-extrabold text-[#737B85]">Trip folder name<input autoFocus value={config.tripName || ""} onChange={(event) => onTripNameChange(event.target.value)} maxLength={80} placeholder="e.g. Dubai" className="mt-2 min-h-12 w-full rounded-xl border border-[#E5E8E3] bg-white px-4 text-sm font-bold text-[#343943] outline-none focus:border-[#78A875] focus:ring-2 focus:ring-[#78A875]/20" /></label>}
           {config.error && <p className="mt-3 text-xs font-bold text-[#B56E61]">{config.error}</p>}
           <div className="mt-6 flex gap-2">
             <button type="button" disabled={busy} onClick={onClose} className="min-h-12 flex-1 rounded-2xl border border-[#E8EAE6] bg-white px-4 py-3 text-sm font-extrabold text-[#858D95] disabled:opacity-50">Cancel</button>
@@ -93,7 +94,7 @@ function ActionProgress({ progress }) {
   const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
   const total = Number(progress.total) || 0;
   const processed = Number(progress.processed) || 0;
-  const verb = progress.stage === "move_years" ? "Moving" : "Sending duplicates to Trash";
+  const verb = progress.stage === "move_years" ? "Moving into year folders" : progress.stage === "move_selected_to_trip" ? "Creating your trip folder" : "Sending duplicates to Trash";
   return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#252B32]/35 p-4 backdrop-blur-sm">
     <div className="w-full max-w-md rounded-[30px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F0F7EC] text-[#78A875]"><Folder size={26} /></div>
@@ -111,13 +112,14 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
   const moved = Number(result.moved) || 0;
   const trashed = Number(result.trashed) || 0;
   const failed = Number(result.failed) || 0;
-  const isMove = result.action_type === "move_years";
+  const isMove = result.action_type === "move_years" || result.action_type === "move_selected_to_trip";
+  const isTrip = result.action_type === "move_selected_to_trip";
   const isUndo = result.action_type === "undo_sort";
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#252B32]/40 p-4 backdrop-blur-sm">
     <motion.div initial={{ opacity: 0, y: 18, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="w-full max-w-lg rounded-[32px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
       <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[24px] bg-[#F0F7EC] text-[#78A875]"><ShieldCheck size={34} /></div>
-      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isUndo ? "Your photos are back where they started." : isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
-      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isUndo ? Number(result.restored || 0).toLocaleString() + " photos were restored to their original locations." : isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
+      <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isUndo ? "Your photos are back where they started." : isTrip ? "Your trip folder is ready!" : isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
+      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isUndo ? Number(result.restored || 0).toLocaleString() + " photos were restored to their original locations." : isTrip ? moved.toLocaleString() + " selected photos were moved into " + (result.trip_name || "your trip") + " inside their existing year folders." : isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
       {(Number(result.skipped) > 0 || failed > 0) && <p className="mt-3 rounded-2xl bg-[#FFF6ED] px-4 py-3 text-xs font-bold leading-5 text-[#A47D57]">{Number(result.skipped) || 0} skipped · {failed} failed. {failed ? "Some files could not be processed; check the application log." : "Files that were already missing were skipped."}</p>}
       {openingError && <p className="mt-3 text-xs font-bold text-[#B56E61]">{openingError}</p>}
       <div className="mt-7 flex flex-col gap-2">
@@ -153,7 +155,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     (async () => {
       unlistenProgress = await listen("progress_update", (event) => {
         const payload = event.payload ?? {};
-        if (mounted && (payload.stage === "move_years" || payload.stage === "trash_duplicates")) setActionProgress(payload);
+        if (mounted && (payload.stage === "move_years" || payload.stage === "move_selected_to_trip" || payload.stage === "trash_duplicates")) setActionProgress(payload);
       });
       unlistenComplete = await listen("action_complete", async (event) => {
         if (!mounted) return;
@@ -162,7 +164,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
         const result = event.payload ?? {};
         let nextPlan = planRef.current;
         let nextPhotos = null;
-        if (result.action_type === "move_years" && Array.isArray(result.moved_files)) {
+        if ((result.action_type === "move_years" || result.action_type === "move_selected_to_trip") && Array.isArray(result.moved_files)) {
           const movedMap = new Map(result.moved_files.map((item) => [item.source, item.destination]));
           const remap = (paths) => Array.isArray(paths) ? paths.map((path) => movedMap.get(path) ?? path) : paths;
           nextPlan = { ...nextPlan, buckets: {
@@ -248,6 +250,18 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     return ids.every((id) => current.includes(id)) ? current.filter((id) => !ids.includes(id)) : Array.from(new Set([...current, ...ids]));
   });
 
+  const requestTripFolder = () => {
+    const selectedPaths = visiblePhotos.filter((photo) => selectedIds.includes(photo.id)).map((photo) => photo.path);
+    if (!selectedPaths.length) return;
+    setModal({
+      action: "move_selected_to_trip",
+      title: "Create a trip folder?",
+      message: "Move " + selectedPaths.length.toLocaleString() + " selected photos into a named trip folder. Photos from different years will be placed inside their own matching year folders.",
+      selectedPaths,
+      tripName: ""
+    });
+  };
+
   const requestAction = () => {
     if (category === "extras") {
       setModal({ action: "trash_duplicates", title: "Move duplicate copies to Trash?", message: "STOROGRAM will send " + duplicateCount.toLocaleString() + " duplicate copies from the reviewed sort plan to your operating system Trash/Recycle Bin. The retained copies and screenshots will not be touched." });
@@ -261,6 +275,10 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
 
   const confirmAction = async () => {
     if (!modal?.action) return;
+    if (modal.action === "move_selected_to_trip" && !(modal.tripName || "").trim()) {
+      setModal((current) => current ? { ...current, error: "Please enter a name for your trip folder." } : current);
+      return;
+    }
     let destination = "";
     if (modal.action === "move_years") {
       try {
@@ -274,10 +292,10 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     }
     const total = modal.action === "move_years"
       ? Object.values(workingPlan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0)
-      : duplicateCount;
+      : modal.action === "move_selected_to_trip" ? (modal.selectedPaths || []).length : duplicateCount;
     setActionProgress({ stage: modal.action, processed: 0, total, percent: 0 });
     try {
-      await invoke("execute_file_actions", { actionType: modal.action, destination });
+      await invoke("execute_file_actions", { actionType: modal.action, destination, selectedPaths: modal.selectedPaths || [], tripName: modal.tripName || "" });
     } catch (error) {
       setActionProgress(null);
       setModal((current) => current ? { ...current, error: String(error) } : current);
@@ -372,16 +390,22 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
           <div className="absolute inset-x-0 bottom-0 z-20 border-t border-white/90 bg-white/90 px-5 py-4 shadow-[0_-8px_30px_rgba(40,45,55,.07)] backdrop-blur-xl sm:px-8">
             <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
               <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : category.startsWith("year:") ? "Arrange your collection into year folders." : "Select photos to prepare a future action."}</div></div>
-              <button type="button" onClick={requestAction} disabled={category !== "extras" && !category.startsWith("year:") && !selectedCount}
-                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#78A875] px-4 py-3 text-[11px] font-extrabold text-white shadow-[0_7px_16px_rgba(95,145,91,.2)] transition hover:-translate-y-0.5 hover:bg-[#679765] disabled:cursor-not-allowed disabled:bg-[#B8C8B5] disabled:shadow-none sm:px-5">
-                {category === "extras" ? <Trash2 size={15} /> : <Folder size={15} />}<span>{actionLabel}</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {selectedCount > 0 && category !== "extras" && <button type="button" onClick={requestTripFolder}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#DDE8D9] bg-white px-3 py-3 text-[11px] font-extrabold text-[#648F62] shadow-sm transition hover:bg-[#F5F9F2] sm:px-4">
+                  <Folder size={15} /><span>Make Trip Folder</span>
+                </button>}
+                <button type="button" onClick={requestAction} disabled={category !== "extras" && !category.startsWith("year:") && !selectedCount}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#78A875] px-4 py-3 text-[11px] font-extrabold text-white shadow-[0_7px_16px_rgba(95,145,91,.2)] transition hover:-translate-y-0.5 hover:bg-[#679765] disabled:cursor-not-allowed disabled:bg-[#B8C8B5] disabled:shadow-none sm:px-5">
+                  {category === "extras" ? <Trash2 size={15} /> : <Folder size={15} />}<span>{actionLabel}</span>
+                </button>
+              </div>
             </div>
           </div>
           </div>
         </section>
       </div>
-      <ConfirmModal config={modal} onClose={() => setModal(null)} onConfirm={confirmAction} busy={!!actionProgress} />
+      <ConfirmModal config={modal} onClose={() => setModal(null)} onConfirm={confirmAction} onTripNameChange={(tripName) => setModal((current) => current ? { ...current, tripName, error: "" } : current)} busy={!!actionProgress} />
       <ActionProgress progress={actionProgress} />
       <ActionSuccess result={actionResult} onClose={() => setActionResult(null)} onOpenFolder={openDestination} openingError={openingError} />
     </main>
