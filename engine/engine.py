@@ -881,6 +881,11 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
             roots = library_meta.setdefault("source_roots", [])
             if isinstance(roots, list) and str(search_root) not in roots:
                 roots.append(str(search_root))
+        # Make the newly located backup folder the active root so subsequent
+        # rescan and file actions do not depend on a stale, disconnected path.
+        plan["source_root"] = str(search_root)
+        settings = plan.setdefault("_settings", {})
+        if isinstance(settings, dict): settings["backup_destination"] = str(search_root)
         atomic_write_json(plan_file, plan)
 
     remaining = sum(1 for path in all_paths if not Path(mapping.get(path, path)).is_file())
