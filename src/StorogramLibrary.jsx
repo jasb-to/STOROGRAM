@@ -177,6 +177,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const [openingError, setOpeningError] = useState("");
   const [undoBusy, setUndoBusy] = useState(false);
   const [undoError, setUndoError] = useState("");
+  const [relinkBusy, setRelinkBusy] = useState(false);
+  const [relinkStatus, setRelinkStatus] = useState("");
 
 
   useEffect(() => {
@@ -254,6 +256,32 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     return () => { mounted = false; unlistenProgress?.(); unlistenComplete?.(); unlistenError?.(); };
   }, []);
 
+  const relinkMissingPhotos = async () => {
+    setRelinkStatus("");
+    let folderPath;
+    try {
+      folderPath = await openDialog({ directory: true, multiple: false, title: "Find the folder containing your STOROGRAM photo backups" });
+      if (!folderPath || Array.isArray(folderPath)) return;
+      setRelinkBusy(true);
+      const result = await invoke("relink_library_paths", { folderPath });
+      const nextPlan = result.plan;
+      planRef.current = nextPlan;
+      setWorkingPlan(nextPlan);
+      workingPhotosRef.current = [];
+      setWorkingPhotos([]);
+      setSelectedIds([]);
+      onPlanChange?.(nextPlan);
+      const relinked = Number(result.relinked) || 0;
+      const missing = Number(result.remaining_missing) || 0;
+      const ambiguous = Number(result.ambiguous) || 0;
+      setRelinkStatus(relinked + " photo paths repaired" + (missing ? " · " + missing + " still missing" : " · all photos located") + (ambiguous ? " · " + ambiguous + " ambiguous matches left untouched" : ""));
+    } catch (error) {
+      setRelinkStatus("Could not locate photos: " + String(error));
+    } finally {
+      setRelinkBusy(false);
+    }
+  };
+
   const sidebarItems = useMemo(() => [
     { id: "all", label: "All Sorted Photos", Icon: Images },
     { id: "best", label: "Best Shots", Icon: Star },
@@ -275,7 +303,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const selectedVisiblePhotos = visiblePhotos.filter((photo) => selectedIds.includes(photo.id));
   const tripSelectionReady = selectedVisiblePhotos.length > 0 && selectedVisiblePhotos.every((photo) => {
     const year = String(photo.year || "");
-    return /^\\d{4}$/.test(year)
+    return /^\d{4}$/.test(year)
       && (workingPlan?.buckets?.years?.[year] ?? []).includes(photo.path);
   });
 
@@ -412,8 +440,8 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
           <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-32 sm:px-8">
             {workingPlan?._undo_available && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5EDE1] bg-[#F5F9F2] px-4 py-3"><div className="flex items-center gap-2 text-xs font-bold text-[#71866D]"><Undo2 size={16}/> Just moved photos? You can put them back.</div><button type="button" disabled={undoBusy} onClick={undoLastSort} className="rounded-xl bg-white px-4 py-2 text-xs font-extrabold text-[#648F62] shadow-sm disabled:opacity-50">{undoBusy ? "Undoing…" : "Undo this sort"}</button>{undoError && <p className="w-full text-xs font-bold text-[#B56E61]">{undoError}</p>}</div>}
           <div className="flex shrink-0 items-center justify-between gap-4 px-5 pb-4 pt-6 sm:px-8 sm:pt-8">
-            <div className="min-w-0"><div className="flex items-center gap-2 text-[10px] font-extrabold tracking-[1.2px] text-[#A2A8AF]"><span>LIBRARY</span><span>/</span><span className="truncate">{activeItem.label.toUpperCase()}</span></div><h1 className="mt-1 truncate text-2xl font-black tracking-[-1px] text-[#343943] sm:text-[30px]">{activeItem.label}</h1><p className="mt-1 text-xs font-semibold text-[#9AA1A9]">{visiblePhotos.length.toLocaleString()} {visiblePhotos.length === 1 ? "photo" : "photos"}</p></div>
-            <div className="flex shrink-0 items-center gap-2">{onBack && <button type="button" onClick={onBack} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><ChevronLeft size={16} /> Back</button>}<button type="button" onClick={selectVisible} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><CheckSquare size={15} /><span className="hidden sm:inline">Select all</span></button></div>
+            <div className="min-w-0"><div className="flex items-center gap-2 text-[10px] font-extrabold tracking-[1.2px] text-[#A2A8AF]"><span>LIBRARY</span><span>/</span><span className="truncate">{activeItem.label.toUpperCase()}</span></div><h1 className="mt-1 truncate text-2xl font-black tracking-[-1px] text-[#343943] sm:text-[30px]">{activeItem.label}</h1><p className="mt-1 text-xs font-semibold text-[#9AA1A9]">{visiblePhotos.length.toLocaleString()} {visiblePhotos.length === 1 ? "photo" : "photos"}</p>{relinkStatus && <p className="mt-1 max-w-2xl break-words text-[10px] font-bold text-[#8A7965]">{relinkStatus}</p>}</div>
+            <div className="flex shrink-0 items-center gap-2">{onBack && <button type="button" onClick={onBack} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><ChevronLeft size={16} /> Back</button>}<button type="button" disabled={relinkBusy} onClick={relinkMissingPhotos} title="Locate a folder containing missing library photos" className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#648F62] shadow-sm transition hover:text-[#648F62] disabled:opacity-50"><Folder size={15} /><span className="hidden sm:inline">{relinkBusy ? "Finding…" : "Relink Photos"}</span></button><button type="button" onClick={selectVisible} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white bg-white px-3 text-xs font-extrabold text-[#7D858E] shadow-sm transition hover:text-[#648F62]"><CheckSquare size={15} /><span className="hidden sm:inline">Select all</span></button></div>
           </div>
 
           <div className="px-5 pb-4 sm:px-8">
