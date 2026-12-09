@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 try:
-    from PIL import Image, ImageFilter, ImageStat, ExifTags, UnidentifiedImageError
+    from PIL import Image, ImageFilter, ImageStat, ImageOps, ExifTags, UnidentifiedImageError
     import imagehash
 except ImportError as exc:
     print(
@@ -780,6 +780,32 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
 
 
 
+def create_preview(source_value: str, preview_dir_value: str) -> dict:
+    """Create a browser-safe JPEG preview in the app cache without changing the source."""
+    source = Path(source_value).expanduser().resolve(strict=True)
+    if not source.is_file():
+        raise ValueError("The selected photo is not a regular file.")
+    preview_dir = Path(preview_dir_value).expanduser().resolve()
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    stat = source.stat()
+    cache_key = hashlib.sha256(
+        f"{source}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8", errors="replace")
+    ).hexdigest()
+    destination = preview_dir / f"{cache_key}.jpg"
+    if not destination.is_file():
+        with Image.open(source) as opened:
+            image = ImageOps.exif_transpose(opened)
+            image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            if image.mode not in ("RGB", "L"):
+                image = image.convert("RGB")
+            elif image.mode == "L":
+                image = image.convert("RGB")
+            temporary = destination.with_suffix(".tmp.jpg")
+            image.save(temporary, format="JPEG", quality=86, optimize=True)
+            temporary.replace(destination)
+    return {"type": "complete", "preview_path": str(destination), "source": str(source)}
+
+
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -911,6 +937,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--destination", default="", help="Destination base folder for move_years")
     parser.add_argument("--selected-path", action="append", default=[], help="Selected library photo path (repeat for multiple photos)")
     parser.add_argument("--trip-name", default="", help="Name of the destination trip folder")
+    parser.add_argument("--make-preview", help="Create a browser-safe cached JPEG preview for one photo")
+    parser.add_argument("--preview-dir", help="Directory for cached JPEG previews")
     parser.add_argument(
         "--output",
         default="sort_plan.json",
@@ -933,6 +961,17 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.make_preview:
+        if not args.preview_dir:
+            warn("--preview-dir is required with --make-preview")
+            return 2
+        try:
+            emit(create_preview(args.make_preview, args.preview_dir))
+            return 0
+        except Exception as exc:
+            warn(f"Could not create photo preview: {exc}")
+            return 1
+
     if args.undo_last_sort:
         if not args.undo_log:
             warn("--undo-log is required with --undo-last-sort")
