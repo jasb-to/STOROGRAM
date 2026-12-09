@@ -57,6 +57,29 @@ class LibraryRelinkTests(unittest.TestCase):
             self.assertEqual(repaired["source_root"], str(new_root.resolve()))
             self.assertEqual(repaired["_settings"]["backup_destination"], str(new_root.resolve()))
 
+    def test_relinks_unique_filename_when_file_size_has_changed(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            old_root = root / "old"
+            search_root = root / "restored"
+            old_root.mkdir()
+            search_root.mkdir()
+            missing = old_root / "LOGO 7.jpg"
+            located = search_root / "LOGO 7.jpg"
+            located.write_bytes(b"newly exported image with a different size")
+            plan_file = root / "library.json"
+            plan = {
+                "buckets": {"years": {"2025": [str(missing)]}, "best_shots": [], "duplicates": [], "screenshots": []},
+                "photo_records": {str(missing): {"path": str(missing), "size_bytes": 1}},
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+
+            result = engine.relink_library_paths(str(plan_file), str(search_root))
+            self.assertEqual(result["relinked"], 1)
+            self.assertEqual(result["remaining_missing"], 0)
+            self.assertEqual(result["summary"], "Successfully relinked 1 photos. 0 photos are still missing.")
+            self.assertEqual(json.loads(plan_file.read_text(encoding="utf-8"))["buckets"]["years"]["2025"], [str(located.resolve())])
+
     def test_does_not_guess_between_duplicate_filename_and_size_matches(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
@@ -207,6 +230,41 @@ class TripFolderTests(unittest.TestCase):
             self.assertEqual(library_copy.read_bytes(), b"safe library copy")
             self.assertEqual(source.read_bytes(), b"original phone/computer source")
             self.assertFalse(undo["undo_available"])
+
+    def test_mixed_year_selection_uses_majority_year_for_one_trip_folder(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_2024_a = root / "2024" / "a.jpg"
+            source_2024_b = root / "2024" / "b.jpg"
+            source_2025 = root / "2025" / "c.jpg"
+            for path in (source_2024_a, source_2024_b, source_2025):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(path.name.encode("utf-8"))
+            plan_file = root / "library.json"
+            plan = {
+                "source_root": str(root),
+                "buckets": {"years": {"2024": [str(source_2024_a), str(source_2024_b)], "2025": [str(source_2025)]},
+                            "best_shots": [], "duplicates": [], "screenshots": []},
+                "photo_records": {
+                    str(source_2024_a): {"path": str(source_2024_a), "year": 2024},
+                    str(source_2024_b): {"path": str(source_2024_b), "year": 2024},
+                    str(source_2025): {"path": str(source_2025), "year": 2025},
+                },
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+            result = engine.execute_sort_plan(
+                str(plan_file), "move_selected_to_trip", "", str(root / "undo.json"),
+                [str(source_2024_a), str(source_2024_b), str(source_2025)], "Family Holiday"
+            )
+            trip_dir = root / "2024" / "Family Holiday"
+            self.assertEqual(result["moved"], 3)
+            self.assertEqual(result["destination_year"], "2024")
+            self.assertTrue((trip_dir / "a.jpg").is_file())
+            self.assertTrue((trip_dir / "b.jpg").is_file())
+            self.assertTrue((trip_dir / "c.jpg").is_file())
+            updated = json.loads(plan_file.read_text(encoding="utf-8"))
+            self.assertEqual(len(updated["buckets"]["years"]["2024"]), 3)
+            self.assertEqual(updated["buckets"]["years"]["2025"], [])
 
     def test_invalid_trip_name_is_rejected_without_moving_files(self):
         with TemporaryDirectory() as temp:
