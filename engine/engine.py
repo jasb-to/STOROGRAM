@@ -498,9 +498,9 @@ def collision_safe_path(directory: Path, source: Path) -> Path:
         index += 1
 
 
-def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str, undo_log_path: Optional[str] = None) -> dict:
+def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str, undo_log_path: Optional[str] = None, selected_paths: Optional[Sequence[str]] = None, trip_name: str = "") -> dict:
     """Execute only paths explicitly listed in a previously reviewed sort plan."""
-    if action_type not in {"move_years", "trash_duplicates"}:
+    if action_type not in {"move_years", "trash_duplicates", "move_selected_to_trip"}:
         raise ValueError(f"Unsupported action type: {action_type}")
 
     plan_file = Path(plan_path).expanduser().resolve(strict=True)
@@ -603,6 +603,110 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             atomic_write_json(plan_file, plan)
         summary = {"type": "complete", "action_type": action_type, "destination": str(destination_root),
                    "total": total, "moved": moved, "skipped": skipped, "failed": failed, "moved_files": moved_files, "undo_available": bool(moved_files), "errors": errors}
+        emit(summary)
+        return summary
+
+    if action_type == "move_selected_to_trip":
+        safe_name = trip_name.strip() if isinstance(trip_name, str) else ""
+        invalid_chars = '<>:"/\\|?*'
+        reserved_names = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+        if (not safe_name or len(safe_name) > 80 or safe_name in {".", ".."}
+                or any(ch in invalid_chars or ord(ch) < 32 for ch in safe_name)
+                or safe_name.endswith((".", " "))
+                or safe_name.split(".")[0].upper() in reserved_names):
+            raise ValueError("Enter a valid trip name (up to 80 characters; avoid / \\ : * ? \" < > |).")
+        if not isinstance(selected_paths, (list, tuple)) or not selected_paths:
+            raise ValueError("Select at least one photo to add to a trip.")
+        years = buckets.get("years")
+        if not isinstance(years, dict):
+            raise ValueError("The library does not contain year folders.")
+        allowed = {}
+        for year, paths in years.items():
+            if not isinstance(year, str) or not (len(year) == 4 and year.isdigit()) or not isinstance(paths, list):
+                continue
+            for path in paths:
+                if isinstance(path, str):
+                    allowed[path] = year
+        unique_paths = list(dict.fromkeys(str(path) for path in selected_paths if isinstance(path, str) and path))
+        if len(unique_paths) != len(selected_paths):
+            raise ValueError("The selected photo list contains invalid entries.")
+        jobs = []
+        for raw_path in unique_paths:
+            year = allowed.get(raw_path)
+            if not year:
+                raise ValueError("A selected photo is not part of the saved year folders. Refresh the library and try again.")
+            raw_source = Path(raw_path).expanduser()
+            if raw_source.is_symlink():
+                raise ValueError("Symbolic-link photos cannot be moved into a trip.")
+            source = raw_source.resolve(strict=True)
+            if not source.is_file() or source.parent.name != year:
+                raise ValueError("Trip Folders can only move photos already inside their matching year folder. Sort into year folders first.")
+            if source.parent.is_symlink():
+                raise ValueError("A year folder is a symbolic link and cannot be used.")
+            jobs.append((year, source))
+
+        total = len(jobs)
+        emit({"type": "start", "stage": "move_selected_to_trip", "total": total})
+        moved = skipped = failed = 0
+        moved_files, errors, undo_entries = [], [], []
+        undo_file = Path(undo_log_path).expanduser() if undo_log_path else plan_file.with_name("undo_log.json")
+        if undo_file.is_file():
+            try:
+                with undo_file.open("r", encoding="utf-8") as handle:
+                    existing_undo = json.load(handle)
+                undo_entries = list(existing_undo.get("moves", [])) if isinstance(existing_undo.get("moves"), list) else []
+                created_at = existing_undo.get("created_at") or datetime.now().isoformat()
+            except Exception:
+                raise ValueError("The existing undo history could not be read. No photos were moved.")
+        else:
+            created_at = datetime.now().isoformat()
+
+        for index, (year, source) in enumerate(jobs, start=1):
+            try:
+                trip_dir = source.parent / safe_name
+                if trip_dir.is_symlink():
+                    raise ValueError("The trip folder is a symbolic link.")
+                trip_dir.mkdir(exist_ok=True)
+                target = collision_safe_path(trip_dir, source)
+                shutil.move(str(source), str(target))
+                moved_files.append({"source": str(source), "destination": str(target), "year": year})
+                undo_entries.append({"original_path": str(source), "moved_path": str(target)})
+                atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                moved += 1
+            except FileNotFoundError:
+                skipped += 1
+            except Exception as exc:
+                failed += 1
+                if len(errors) < 100:
+                    errors.append({"path": str(source), "reason": str(exc)[:300]})
+                warn(f"Could not move photo into trip folder: {source}: {exc}")
+            if index % 10 == 0 or index == total:
+                emit({"type": "progress", "stage": "move_selected_to_trip", "processed": index,
+                      "total": total, "moved": moved, "skipped": skipped, "failed": failed,
+                      "percent": round(index / total * 100, 2) if total else 100})
+
+        if moved_files:
+            path_mapping = {item["source"]: item["destination"] for item in moved_files}
+            for year, paths in list(years.items()):
+                years[year] = [path_mapping.get(path, path) for path in paths]
+            for key in ("best_shots", "duplicates", "screenshots"):
+                if isinstance(buckets.get(key), list):
+                    buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+            records = plan.get("photo_records", {})
+            if isinstance(records, dict):
+                remapped_records = {}
+                for old_path, record in records.items():
+                    new_path = path_mapping.get(old_path, old_path)
+                    if isinstance(record, dict):
+                        record["path"] = new_path
+                    remapped_records[new_path] = record
+                plan["photo_records"] = remapped_records
+            atomic_write_json(plan_file, plan)
+
+        first_destination = str(Path(moved_files[0]["destination"]).parent) if moved_files else ""
+        summary = {"type": "complete", "action_type": action_type, "destination": first_destination,
+                   "trip_name": safe_name, "total": total, "moved": moved, "skipped": skipped,
+                   "failed": failed, "moved_files": moved_files, "undo_available": bool(undo_entries), "errors": errors}
         emit(summary)
         return summary
 
@@ -795,12 +899,14 @@ def undo_last_sort(undo_log_path: str) -> dict:
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
     parser.add_argument("folder", nargs="?", help="Folder to scan recursively")
-    parser.add_argument("--action", choices=["move_years", "trash_duplicates"], help="Execute a reviewed sort plan")
+    parser.add_argument("--action", choices=["move_years", "trash_duplicates", "move_selected_to_trip"], help="Execute a reviewed sort plan")
     parser.add_argument("--undo-last-sort", action="store_true", help="Undo the most recent year-folder move")
     parser.add_argument("--undo-log", help="App-data undo_log.json path")
     parser.add_argument("--copy-source", help="Copy supported photos from this source folder into --destination before analysis")
     parser.add_argument("--plan", help="Path to the reviewed sort_plan.json")
     parser.add_argument("--destination", default="", help="Destination base folder for move_years")
+    parser.add_argument("--selected-path", action="append", default=[], help="Selected library photo path (repeat for multiple photos)")
+    parser.add_argument("--trip-name", default="", help="Name of the destination trip folder")
     parser.add_argument(
         "--output",
         default="sort_plan.json",
@@ -856,7 +962,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             warn("--destination is required for move_years")
             return 2
         try:
-            execute_sort_plan(args.plan, args.action, args.destination, args.undo_log)
+            execute_sort_plan(args.plan, args.action, args.destination, args.undo_log, args.selected_path, args.trip_name)
             return 0
         except KeyboardInterrupt:
             warn("Interrupted. Files already moved to year folders or Trash remain there; no permanent deletion occurred.")
