@@ -306,7 +306,8 @@ fn run_undo_last_sort(app: AppHandle) -> Result<Value, String> {
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).to_string());
     }
-    let summary_line = String::from_utf8_lossy(&output.stdout).lines().find(|line| line.contains("\"action_type\":\"undo_sort\""))
+    let stdout_text = String::from_utf8_lossy(&output.stdout);
+    let summary_line = stdout_text.lines().find(|line| line.contains("\"action_type\":\"undo_sort\""))
         .ok_or("Undo completed but no result was returned")?;
     let mut summary: Value = serde_json::from_str(summary_line).map_err(|e| e.to_string())?;
     let mut mapping = std::collections::HashMap::new();
@@ -323,7 +324,16 @@ fn run_undo_last_sort(app: AppHandle) -> Result<Value, String> {
     if library_path.is_file() {
         let mut plan: Value = serde_json::from_str(&fs::read_to_string(&library_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         replace_paths(&mut plan, &mapping);
-        if let Some(object) = plan.as_object_mut() { object.insert("_undo_available".into(), Value::Bool(false)); }
+        if let Some(records) = plan.get_mut("photo_records").and_then(Value::as_object_mut) {
+            let old_records = std::mem::take(records);
+            for (path, mut record) in old_records {
+                let restored_path = mapping.get(&path).cloned().unwrap_or(path);
+                if let Some(object) = record.as_object_mut() { object.insert("path".into(), Value::String(restored_path.clone())); }
+                records.insert(restored_path, record);
+            }
+        }
+        let remaining = summary.get("undo_available").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(object) = plan.as_object_mut() { object.insert("_undo_available".into(), Value::Bool(remaining)); }
         write_library(&library_path, &plan)?;
     }
     let remaining = summary.get("undo_available").and_then(Value::as_bool).unwrap_or(false);
