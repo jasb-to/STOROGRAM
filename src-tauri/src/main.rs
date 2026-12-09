@@ -329,6 +329,31 @@ fn run_undo_last_sort(app: AppHandle) -> Result<Value, String> {
             }
         }
     }
+    // A photo may have been moved more than once (year folder, then trip folder).
+    // Collapse those restore hops so the library points to the final restored path.
+    let initial_mapping = mapping.clone();
+    for (origin, first_target) in initial_mapping {
+        let mut target = first_target;
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(origin.clone());
+        while visited.insert(target.clone()) {
+            match mapping.get(&target) {
+                Some(next) => target = next.clone(),
+                None => break,
+            }
+        }
+        mapping.insert(origin, target);
+    }
+    if let Some(files) = summary.get_mut("restored_files").and_then(Value::as_array_mut) {
+        for file in files {
+            if let Some(from) = file.get("source").and_then(Value::as_str).map(str::to_owned) {
+                if let Some(final_path) = mapping.get(&from) {
+                    file["destination"] = Value::String(final_path.clone());
+                }
+            }
+        }
+    }
+
     let library_path = library_file(&app)?;
     if library_path.is_file() {
         let mut plan: Value = serde_json::from_str(&fs::read_to_string(&library_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
