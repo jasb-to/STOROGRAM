@@ -34,7 +34,7 @@ const workflows = {
       "On the phone, open the USB notification and choose File Transfer (sometimes called MTP).",
       "Open File Explorer → This PC → your phone → Internal shared storage.",
       "Copy DCIM (and any other photo folders you want) to a folder on your PC.",
-      "Come back here and choose that copied folder in STOROGRAM."
+      "Wait for the copy to finish. In STOROGRAM, choose the copied folder so it can make its separate library copy."
     ],
     note: "Some phones need you to change the USB mode from Charging only to File Transfer. Menu names vary by manufacturer."
   },
