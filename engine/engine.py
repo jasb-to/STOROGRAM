@@ -636,8 +636,17 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 "skipped": skipped, "failed": failed,
                 "percent": round(index / total * 100, 2) if total else 100,
             })
+    records = plan.get("photo_records", {})
+    trashed_bytes = sum(int(records.get(path, {}).get("size_bytes", 0) or 0) for path in trashed_paths) if isinstance(records, dict) else 0
+    if trashed_paths:
+        removed = set(trashed_paths)
+        buckets["duplicates"] = [path for path in duplicates if path not in removed]
+        stats = plan.setdefault("duplicate_stats", {})
+        stats["trashed_count"] = int(stats.get("trashed_count", 0) or 0) + trashed
+        stats["trashed_bytes"] = int(stats.get("trashed_bytes", 0) or 0) + trashed_bytes
+        atomic_write_json(plan_file, plan)
     summary = {"type": "complete", "action_type": action_type, "destination": "",
-               "total": total, "trashed": trashed, "skipped": skipped, "failed": failed, "trashed_paths": trashed_paths, "errors": errors}
+               "total": total, "trashed": trashed, "trashed_bytes": trashed_bytes, "skipped": skipped, "failed": failed, "trashed_paths": trashed_paths, "errors": errors}
     emit(summary)
     return summary
 
