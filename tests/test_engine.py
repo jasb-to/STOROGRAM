@@ -26,6 +26,64 @@ class EnginePreviewTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), original)
 
 
+class LibraryRelinkTests(unittest.TestCase):
+    def test_relinks_missing_path_by_unique_filename_and_size(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            old_root = root / "old-backup"
+            new_root = root / "new-backup"
+            old_root.mkdir()
+            (new_root / "nested").mkdir(parents=True)
+            missing = old_root / "2025" / "family.jpg"
+            located = new_root / "nested" / "family.jpg"
+            located.write_bytes(b"exact same backup bytes")
+            plan_file = root / "library.json"
+            plan = {
+                "source_root": str(old_root),
+                "_settings": {"backup_destination": str(old_root)},
+                "_library": {"source_roots": [str(old_root)]},
+                "buckets": {"years": {"2025": [str(missing)]}, "best_shots": [], "duplicates": [], "screenshots": []},
+                "photo_records": {str(missing): {"path": str(missing), "size_bytes": located.stat().st_size}},
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+
+            result = engine.relink_library_paths(str(plan_file), str(new_root))
+            repaired = json.loads(plan_file.read_text(encoding="utf-8"))
+            new_path = str(located.resolve())
+            self.assertEqual(result["relinked"], 1)
+            self.assertEqual(result["remaining_missing"], 0)
+            self.assertEqual(repaired["buckets"]["years"]["2025"], [new_path])
+            self.assertIn(new_path, repaired["photo_records"])
+            self.assertEqual(repaired["source_root"], str(new_root.resolve()))
+            self.assertEqual(repaired["_settings"]["backup_destination"], str(new_root.resolve()))
+
+    def test_does_not_guess_between_duplicate_filename_and_size_matches(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            old_root = root / "old"
+            search_root = root / "search"
+            old_root.mkdir()
+            (search_root / "one").mkdir(parents=True)
+            (search_root / "two").mkdir()
+            missing = old_root / "family.jpg"
+            data = b"same-sized candidate"
+            (search_root / "one" / "family.jpg").write_bytes(data)
+            (search_root / "two" / "family.jpg").write_bytes(data)
+            plan_file = root / "library.json"
+            plan = {
+                "source_root": str(old_root),
+                "buckets": {"years": {"2025": [str(missing)]}, "best_shots": [], "duplicates": [], "screenshots": []},
+                "photo_records": {str(missing): {"path": str(missing), "size_bytes": len(data)}},
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+
+            result = engine.relink_library_paths(str(plan_file), str(search_root))
+            self.assertEqual(result["relinked"], 0)
+            self.assertEqual(result["remaining_missing"], 1)
+            self.assertEqual(result["ambiguous"], 1)
+            self.assertEqual(json.loads(plan_file.read_text(encoding="utf-8"))["buckets"]["years"]["2025"], [str(missing)])
+
+
 class TripFolderTests(unittest.TestCase):
     def make_plan(self, root: Path, library_photo: Path, plan_file: Path):
         plan = {
