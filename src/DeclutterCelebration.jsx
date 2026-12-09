@@ -13,8 +13,8 @@ export default function DeclutterCelebration({ plan, onOpenLibrary, onReplay }) 
   const duplicatePaths = plan?.buckets?.duplicates ?? [];
   const duplicateBytes = duplicatePaths.reduce((sum, path) => sum + (Number(records[path]?.size_bytes) || 0), 0);
   const groups = Number(plan?.duplicate_stats?.groups_identified ?? plan?.duplicate_groups ?? 0);
-  const photos = Number(plan?.total_processed ?? 0);
-  const screenshots = (plan?.buckets?.screenshots ?? []).length;
+  const photos = Number(plan?.total_found ?? plan?.total_processed ?? 0);
+  const screenshots = Object.values(records).filter((record) => record?.is_screenshot).length;
   const pieces = Array.from({ length: 26 }, (_, i) => i);
   return <motion.div initial={reducedMotion ? false : { opacity: 0, y: 18, scale: .97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: "spring", stiffness: 230, damping: 24 }} className="relative flex w-full max-w-3xl flex-col items-center overflow-hidden rounded-[34px] border border-white bg-white px-6 py-10 text-center shadow-soft sm:px-10 sm:py-12">
     {!reducedMotion && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden">{pieces.map((piece) => <motion.span key={piece} className="absolute top-0 h-2.5 w-1.5 rounded-sm" style={{ left: ((piece * 37) % 97) + "%", background: ["#8CBF83", "#E8C47A", "#D99B91", "#9EB9D4", "#B9A5CF"][piece % 5] }} initial={{ y: -16, rotate: 0, opacity: 0 }} animate={{ y: 150 + (piece % 5) * 17, rotate: 180 + piece * 23, opacity: [0, 1, 1, 0] }} transition={{ duration: 2.2 + (piece % 4) * .25, delay: (piece % 9) * .08, ease: "easeOut" }} />)}</div>}
