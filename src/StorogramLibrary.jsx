@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { Images, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles, Undo2 } from "lucide-react";
+import { Images, ImageOff, Star, Folder, Trash2, Check, ChevronLeft, ShieldCheck, Square, CheckSquare, AlertTriangle, Sparkles, Undo2 } from "lucide-react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -52,14 +52,20 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
   }, [photo.path, photo.src]);
   const retryPreview = async () => {
     if (previewRetry > 0) {
-      setPreviewError("The photo file exists, but the local image preview could not be loaded. Reopen the library and try again.");
+      setPreviewError("The image preview could not be loaded. The original file may be missing or in an unsupported format.");
       setLoaded(true);
       setImageFailed(true);
       return;
     }
+    // Show the fallback immediately while attempting a browser-safe local preview.
+    setLoaded(true);
+    setImageFailed(true);
+    setPreviewError("Preparing a compatible preview…");
     setPreviewRetry(1);
     try {
       const resolvedPath = await invoke("refresh_photo_preview", { path: photo.path });
+      setPreviewError("");
+      setImageFailed(false);
       // Keep the URL exactly as returned by convertFileSrc. Appending a cache-busting
       // query can make custom asset-protocol handlers treat the query as part of the path.
       setPreviewSrc(convertFileSrc(resolvedPath));
@@ -73,10 +79,15 @@ function PhotoTile({ photo, selected, markedForReview, onToggle, onMarkReview, r
     <article
       className={"group relative mb-4 break-inside-avoid overflow-hidden rounded-[20px] border bg-white p-1.5 shadow-[0_5px_18px_rgba(48,55,65,.07)] " + (selected ? "border-[#81AD7A] ring-2 ring-[#81AD7A]/25" : "border-white")}>
       <div className="relative overflow-hidden rounded-[15px] bg-[#ECEEF0]">
-        {!loaded && <div className="absolute inset-0 min-h-32 animate-pulse bg-[#ECEEF0]" />}
-        <img key={previewSrc} src={previewSrc} alt="" loading={photo.order < 8 ? "eager" : "lazy"} fetchPriority={photo.order < 4 ? "high" : "auto"} decoding="async" draggable="false" onLoad={() => { setLoaded(true); setImageFailed(false); }} onError={retryPreview}
+        {!loaded && <div className="flex min-h-40 items-center justify-center bg-[#ECEEF0]"><div className="h-7 w-7 animate-pulse rounded-full bg-[#D9DED8]" /></div>}
+        <img key={previewSrc} src={previewSrc} alt="" loading={photo.order < 8 ? "eager" : "lazy"} fetchPriority={photo.order < 4 ? "high" : "auto"} decoding="async" draggable="false" onLoad={() => { setLoaded(true); setImageFailed(false); setPreviewError(""); }} onError={retryPreview}
           className={"block h-auto max-h-[520px] min-h-24 w-full select-none object-cover " + (imageFailed ? "hidden" : "")} />
-        {imageFailed && <div className="flex min-h-36 flex-col items-center justify-center gap-2 bg-[#F3F4F1] px-3 text-center"><Images size={22} className="text-[#A7B0A2]"/><span className="text-[10px] font-extrabold text-[#8D9689]">{previewError.includes("missing") || previewError.includes("no such file") || previewError.includes("not present") ? "Photo file not found" : "Preview unavailable"}</span><span className="max-w-full break-all text-[9px] font-semibold text-[#A4AAA1]">{photo.path.split(/[\\/]/).pop()}</span>{previewError && <span title={previewError} className="max-w-full break-all text-[8px] text-[#B17A70]">{previewError}</span>}</div>}
+        {imageFailed && <div className="flex min-h-44 flex-col items-center justify-center gap-2 bg-[#F1F3F0] px-4 py-5 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#9AA69A] shadow-sm"><ImageOff size={23} /></div>
+          <span className="text-xs font-extrabold text-[#788477]">Missing Image</span>
+          <span className="max-w-full break-all text-[10px] font-bold text-[#8B9290]">{photo.path.split(/[\\/]/).pop()}</span>
+          <span className="text-[9px] font-semibold text-[#A4AAA1]">{previewError || "The photo could not be previewed."}</span>
+        </div>}
         <div className={"absolute inset-x-0 top-0 flex items-center justify-between p-2 transition-opacity " + (selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
           <button type="button" aria-label={selected ? "Deselect photo" : "Select photo"} onClick={() => onToggle(photo.id)}
             className={"flex h-8 w-8 items-center justify-center rounded-xl border shadow-sm backdrop-blur " + (selected ? "border-[#78A875] bg-[#78A875] text-white" : "border-white/90 bg-white/90 text-[#6F9870]")}>
@@ -148,7 +159,7 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
     <motion.div initial={{ opacity: 0, y: 18, scale: .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} className="w-full max-w-lg rounded-[32px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
       <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-[24px] bg-[#F0F7EC] text-[#78A875]"><ShieldCheck size={34} /></div>
       <h2 className="mt-5 text-2xl font-black tracking-[-.7px] text-[#343943]">{isUndo ? "Your photos are back where they started." : isTrip ? "Your trip folder is ready!" : isMove ? "Your photo folders are ready!" : "Duplicates safely moved to Trash."}</h2>
-      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isUndo ? Number(result.restored || 0).toLocaleString() + " photos were restored to their original locations." : isTrip ? moved.toLocaleString() + " selected photos were moved into " + (result.trip_name || "your trip") + " inside their existing year folders." : isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
+      <p className="mt-3 text-sm font-semibold leading-6 text-[#9299A1]">{isUndo ? Number(result.restored || 0).toLocaleString() + " photos were restored to their original locations." : isTrip ? moved.toLocaleString() + " selected photos were moved into " + (result.trip_name || "your trip") + " inside the " + (result.destination_year || "chosen") + " folder." : isMove ? "All " + moved.toLocaleString() + " photos have been safely organized into your new folders." : trashed.toLocaleString() + " duplicate copies were moved to your operating system Trash/Recycle Bin. They were not permanently deleted."}</p>
       {(Number(result.skipped) > 0 || failed > 0) && <p className="mt-3 rounded-2xl bg-[#FFF6ED] px-4 py-3 text-xs font-bold leading-5 text-[#A47D57]">{Number(result.skipped) || 0} skipped · {failed} failed. {failed ? "Some files could not be processed; check the application log." : "Files that were already missing were skipped."}</p>}
       {openingError && <p className="mt-3 text-xs font-bold text-[#B56E61]">{openingError}</p>}
       <div className="mt-7 flex flex-col gap-2">
@@ -274,7 +285,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
       const relinked = Number(result.relinked) || 0;
       const missing = Number(result.remaining_missing) || 0;
       const ambiguous = Number(result.ambiguous) || 0;
-      setRelinkStatus(relinked + " photo paths repaired" + (missing ? " · " + missing + " still missing" : " · all photos located") + (ambiguous ? " · " + ambiguous + " ambiguous matches left untouched" : ""));
+      setRelinkStatus("Successfully relinked " + relinked + " photos. " + missing + " photos are still missing." + (ambiguous ? " " + ambiguous + " ambiguous matches were left untouched." : ""));
     } catch (error) {
       setRelinkStatus("Could not locate photos: " + String(error));
     } finally {
@@ -301,11 +312,9 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const screenshotCount = workingPlan?.buckets?.screenshots?.length ?? libraryPhotos.filter((photo) => photo.isScreenshot).length;
   const selectedCount = selectedIds.filter((id) => visiblePhotos.some((photo) => photo.id === id)).length;
   const selectedVisiblePhotos = visiblePhotos.filter((photo) => selectedIds.includes(photo.id));
-  const tripSelectionReady = selectedVisiblePhotos.length > 0 && selectedVisiblePhotos.every((photo) => {
-    const year = String(photo.year || "");
-    return /^\d{4}$/.test(year)
-      && (workingPlan?.buckets?.years?.[year] ?? []).includes(photo.path);
-  });
+  // The engine validates that every selected file still exists and chooses
+  // the majority year for the destination. Any selected main-library photo is eligible.
+  const tripSelectionReady = selectedVisiblePhotos.length > 0;
 
   const toggleSelected = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const selectVisible = () => setSelectedIds((current) => {
@@ -319,7 +328,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     setModal({
       action: "move_selected_to_trip",
       title: "Create a trip subfolder?",
-      message: "Move " + selectedPaths.length.toLocaleString() + " selected library copies into a named trip subfolder. Photos from different years will be placed inside their own matching year folders. Your original source folder will not be changed.",
+      message: "Move " + selectedPaths.length.toLocaleString() + " selected library copies into one named trip subfolder. All selected photos will be placed inside the year folder represented most often in your selection. Photos must still exist on disk. Your original source folder will not be changed.",
       selectedPaths,
       tripName: ""
     });
@@ -455,7 +464,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
               <div className="min-w-0"><div className="text-xs font-black text-[#4C535B]">{category === "extras" ? "You have " + duplicateCount.toLocaleString() + " duplicates." : category.startsWith("year:") ? visiblePhotos.length.toLocaleString() + " photos from " + category.slice(5) + "." : selectedCount ? selectedCount.toLocaleString() + " photos selected." : "Your memories are looking lovely."}</div><div className="mt-0.5 text-[10px] font-semibold text-[#A1A7AE]">{category === "extras" ? "Duplicate copies go to your system Trash — never permanent deletion." : selectedCount && !tripSelectionReady ? "Select photos from your library to place them into a trip subfolder within their year." : category.startsWith("year:") ? "Select photos here to create a trip subfolder. STOROGRAM places them inside the matching year folder." : "Select photos, then create a trip subfolder such as 2025/Dubai."}</div></div>
               <div className="flex shrink-0 items-center gap-2">
                 {category !== "extras" && <button type="button" onClick={requestTripFolder} disabled={!tripSelectionReady}
-                  title={tripSelectionReady ? "Move selected library copies into a trip folder" : "Select dated photos to create a trip subfolder inside their year folder"}
+                  title={tripSelectionReady ? "Move selected existing library photos into a trip folder" : "Select one or more photos first"}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#DDE8D9] bg-white px-3 py-3 text-[11px] font-extrabold text-[#648F62] shadow-sm transition hover:bg-[#F5F9F2] disabled:cursor-not-allowed disabled:opacity-40 sm:px-4">
                   <Folder size={15} /><span>Create Trip Subfolder</span>
                 </button>}
