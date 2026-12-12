@@ -17,14 +17,38 @@ use tauri::{AppHandle, Emitter, Manager};
 fn engine_command(app: &AppHandle) -> Result<Command, String> {
     let executable_name = if cfg!(windows) { "storogram-engine.exe" } else { "storogram-engine" };
     if let Ok(resources) = app.path().resource_dir() {
-        let bundled = resources.join(executable_name);
-        if bundled.is_file() {
-            return Ok(Command::new(bundled));
+        // Tauri's resource_dir points to Contents/Resources on macOS and the
+        // installed resource directory on Windows. Support both the flattened
+        // layout used by the current config and the legacy preserved subfolder.
+        let candidates = [
+            resources.join(executable_name),
+            resources.join("resources").join(executable_name),
+        ];
+        for bundled in candidates {
+            if bundled.is_file() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = fs::metadata(&bundled)
+                        .map_err(|e| format!("Could not inspect bundled photo engine permissions: {e}"))?
+                        .permissions()
+                        .mode();
+                    if mode & 0o111 == 0 {
+                        return Err(format!(
+                            "The bundled photo engine exists but is not executable: {}. The installer build must preserve chmod +x.",
+                            bundled.display()
+                        ));
+                    }
+                }
+                return Ok(Command::new(bundled));
+            }
         }
     }
 
     if !cfg!(debug_assertions) {
-        return Err("The bundled STOROGRAM photo engine is missing. This installer is incomplete; please reinstall or contact support.".into());
+        return Err(format!(
+            "The bundled STOROGRAM photo engine is missing. Expected {executable_name} in the application resource directory (or its legacy resources/ subfolder). Rebuild the installer with the engine resource included."
+        ));
     }
     let project_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
