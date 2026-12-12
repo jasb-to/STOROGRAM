@@ -11,6 +11,19 @@ import engine
 
 
 class EnginePreviewTests(unittest.TestCase):
+    def test_sort_plan_reports_counts_for_the_current_scan_only(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            Image.new("RGB", (80, 60), (255, 0, 0)).save(root / "one.png")
+            Image.new("RGB", (80, 60), (0, 255, 0)).save(root / "two.png")
+
+            plan = engine.build_sort_plan(root, root / "sort_plan.json", 4, 1)
+
+            self.assertEqual(plan["current_scan_total"], 2)
+            self.assertEqual(plan["current_scan_processed"], 2)
+            self.assertEqual(plan["total_found"], 2)
+            self.assertEqual(len(plan["photo_records"]), 2)
+
     def test_preview_converts_png_to_browser_safe_jpeg_without_touching_source(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
