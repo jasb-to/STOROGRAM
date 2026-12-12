@@ -67,8 +67,9 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           mkdir -p src-tauri/resources
-          cp dist/storogram-engine src-tauri/resources/storogram-engine
-          chmod +x src-tauri/resources/storogram-engine
+          install -m 755 dist/storogram-engine src-tauri/resources/storogram-engine
+          test -x src-tauri/resources/storogram-engine
+          file src-tauri/resources/storogram-engine
 
       - name: Stage bundled engine (Windows)
         if: runner.os == 'Windows'
@@ -77,8 +78,26 @@ jobs:
           New-Item -ItemType Directory -Force src-tauri/resources | Out-Null
           Copy-Item dist/storogram-engine.exe src-tauri/resources/storogram-engine.exe
 
+      - name: Verify staged engine (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path src-tauri/resources/storogram-engine.exe)) {
+            throw "Bundled photo engine was not staged."
+          }
+
       - name: Build Tauri desktop installer
         run: npm run tauri -- build
+
+      - name: Verify engine inside macOS app bundle
+        if: runner.os == 'macOS'
+        run: |
+          APP="src-tauri/target/release/bundle/macos/STOROGRAM.app"
+          ENGINE="$APP/Contents/Resources/storogram-engine"
+          test -f "$ENGINE"
+          test -x "$ENGINE"
+          file "$ENGINE"
+          echo "Verified bundled engine at $ENGINE"
 
       - name: Upload macOS installer
         if: runner.os == 'macOS'
