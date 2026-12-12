@@ -80,6 +80,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
   const [selectedDestination, setSelectedDestination] = useState(defaultBackupDestination);
   const [planSummary, setPlanSummary] = useState(null);
   const [analysisPlan, setAnalysisPlan] = useState(null);
+  const [currentScanTotal, setCurrentScanTotal] = useState(0);
   const [runKey, setRunKey] = useState(0);
   const sorted = useMemo(() => new Set(sortedIds), [sortedIds]);
   const unsorted = useMemo(() => pendingPhotos.filter((photo) => !sorted.has(photo.id)), [pendingPhotos, sorted]);
@@ -99,19 +100,24 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
           if (!mounted) return;
           const data = event.payload ?? {};
           if (data.type === "progress" || data.type === "start") {
+            setPhase("scanning");
             setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0, stage: data.stage ?? (data.type === "start" ? "analysing" : old.stage) }));
           }
         });
         unlistenComplete = await listen("analysis_complete", (event) => {
           if (!mounted) return;
           const plan = event.payload ?? {};
+          // analysis_complete is the current run's sort_plan.json only.
+          // Do not read or merge library.json into the Sorting Theater.
           setAnalysisPlan(plan);
-          window.dispatchEvent(new CustomEvent("storogram:library-updated", { detail: { plan } }));
           const photos = makePhotoList(plan);
+          const scanTotal = Number(plan.current_scan_total ?? plan.total_found ?? plan.total_processed ?? photos.length);
+          const processedTotal = Number(plan.current_scan_processed ?? plan.total_processed ?? photos.length);
+          setCurrentScanTotal(scanTotal);
           setPendingPhotos(photos);
           setSortedIds([]);
-          setPlanSummary({ totalFound: plan.total_found ?? photos.length, totalProcessed: plan.total_processed ?? photos.length, failed: plan.failed_count ?? 0, years: Object.keys(plan.buckets?.years ?? {}).length, yearLabels: Object.keys(plan.buckets?.years ?? {}).sort() });
-          setScan({ processed: plan.total_found ?? photos.length, total: plan.total_found ?? photos.length, percent: 100 });
+          setPlanSummary({ totalFound: scanTotal, totalProcessed: processedTotal, failed: plan.failed_count ?? 0, years: Object.keys(plan.buckets?.years ?? {}).length, yearLabels: Object.keys(plan.buckets?.years ?? {}).sort() });
+          setScan({ processed: scanTotal, total: scanTotal, percent: 100 });
           setPhase(photos.length ? "sorting" : "complete");
           setRunKey((value) => value + 1);
         });
@@ -176,8 +182,8 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
     if (mode !== "rescan" && source === destination) { setError("Please choose two different folders: one for your existing photos and another for the backup copy."); return; }
     const labelPath = mode === "rescan" ? source : destination;
     setFolderName(labelPath.split(/[\\/]/).filter(Boolean).pop() || labelPath);
-    setPendingPhotos([]); setSortedIds([]); setPlanSummary(null); setAnalysisPlan(null);
-    setScan({ processed: 0, total: 0, percent: 0 }); setPhase("scanning");
+    setPendingPhotos([]); setSortedIds([]); setPlanSummary(null); setAnalysisPlan(null); setCurrentScanTotal(0);
+    setScan({ processed: 0, total: 0, percent: 0 }); setPhase("warming");
     try {
       if (mode === "rescan") await invoke("analyze_photos", { folderPath: source });
       else await invoke("import_and_analyze", { sourceFolder: source, destinationFolder: destination });
@@ -207,9 +213,9 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
 
         <section className="mx-auto flex w-full max-w-4xl flex-1 flex-col pt-8 sm:pt-10">
           <div className="mb-7 text-center">
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]" />{phase === "idle" ? "A LOVELY LITTLE HOME FOR YOUR PHOTOS" : phase === "scanning" ? "LOOKING THROUGH YOUR PHOTO FOLDER" : phase === "sorting" ? "A LITTLE MAGIC IS HAPPENING" : phase === "error" ? "LET'S TRY THAT AGAIN" : "ALL TIDIED UP"}</div>
-            <h1 className="text-3xl font-black tracking-[-1.4px] text-[#30343C] sm:text-4xl md:text-[42px]">{phase === "idle" ? "Your memories, beautifully sorted." : phase === "scanning" ? "Getting to know your photos…" : phase === "sorting" ? "Finding every photo a home…" : phase === "error" ? "We hit a little snag." : "Your memories are organized."}</h1>
-            <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{phase === "idle" ? (mode === "rescan" ? "Refresh the photos already in your backup folder." : "Choose your photo folder and a safe place for its backup.") : phase === "scanning" ? (scan.stage === "backup_copy" ? "Backing up " : "Scanning ") + scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos" + (folderName ? " in " + folderName : "") + "…" : phase === "sorting" ? "Watch your own photos find their perfect place." : phase === "error" ? error : "Your originals have not been moved, renamed or deleted."}</p>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-[10px] font-extrabold tracking-[1.2px] text-[#8A9290] shadow-sm"><span className="h-1.5 w-1.5 rounded-full bg-[#83B77D]" />{phase === "idle" ? "A LOVELY LITTLE HOME FOR YOUR PHOTOS" : phase === "warming" ? "GETTING THINGS READY" : phase === "scanning" ? "LOOKING THROUGH YOUR PHOTO FOLDER" : phase === "sorting" ? "A LITTLE MAGIC IS HAPPENING" : phase === "error" ? "LET'S TRY THAT AGAIN" : "ALL TIDIED UP"}</div>
+            <h1 className="text-3xl font-black tracking-[-1.4px] text-[#30343C] sm:text-4xl md:text-[42px]">{phase === "idle" ? "Your memories, beautifully sorted." : phase === "warming" ? "Warming up your photo engine…" : phase === "scanning" ? "Getting to know your photos…" : phase === "sorting" ? "Finding every photo a home…" : phase === "error" ? "We hit a little snag." : "Your memories are organized."}</h1>
+            <p className="mt-2 text-sm font-semibold text-[#9A9FA8]">{phase === "idle" ? (mode === "rescan" ? "Refresh the photos already in your backup folder." : "Choose your photo folder and a safe place for its backup.") : phase === "warming" ? "Starting the local photo engine. The first launch can take a little longer while it gets ready." : phase === "scanning" ? (scan.stage === "backup_copy" ? "Backing up " : "Scanning ") + scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos" + (folderName ? " in " + folderName : "") + "…" : phase === "sorting" ? "Watch your own photos find their perfect place." : phase === "error" ? error : "Your originals have not been moved, renamed or deleted."}</p>
           </div>
 
           {phase === "idle" && <div className="mx-auto mb-7 w-full max-w-2xl rounded-[32px] border border-white bg-white/90 px-5 py-7 shadow-soft sm:px-8 sm:py-9">
@@ -241,16 +247,16 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
 
           {phase === "error" && <div className="mx-auto mb-7 flex w-full max-w-xl flex-col items-center rounded-[28px] border border-[#F0DEDA] bg-white px-6 py-7 text-center shadow-soft"><AlertCircle size={30} className="text-[#C77D6D]" /><p className="mt-3 max-w-md text-sm font-semibold leading-6 text-[#8D7773]">{error}</p><button type="button" onClick={selectFolder} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-2xl bg-[#78A875] px-6 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-[#679765]"><FolderOpen size={17} /> Choose a folder</button></div>}
 
-          {(phase === "scanning" || phase === "sorting" || phase === "complete") && <>
-            <div className="mx-auto mb-7 w-full max-w-xl"><div className="mb-2 flex items-center justify-between text-[11px] font-extrabold"><span className="text-[#858C95]">{phase === "scanning" ? scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos scanned" : sortedIds.length.toLocaleString() + " of " + pendingPhotos.length.toLocaleString() + " photos sorted"}</span><span className="text-[#76A875] tabular-nums">{progress}%</span></div><div className="h-3 overflow-hidden rounded-full border border-white bg-[#E8EAE9] p-[2px] shadow-inner"><motion.div className="h-full rounded-full bg-gradient-to-r from-[#A8CDA0] via-[#83B77D] to-[#6FA66D]" animate={{ width: progress + "%" }} transition={{ duration: reducedMotion ? 0 : 0.35, ease: "easeOut" }} /></div></div>
+          {(phase === "warming" || phase === "scanning" || phase === "sorting" || phase === "complete") && <>
+            <div className="mx-auto mb-7 w-full max-w-xl"><div className="mb-2 flex items-center justify-between text-[11px] font-extrabold"><span className="text-[#858C95]">{phase === "warming" ? "Warming up engine…" : phase === "scanning" ? scan.processed.toLocaleString() + " of " + (scan.total ? scan.total.toLocaleString() : "…") + " photos scanned" : sortedIds.length.toLocaleString() + " of " + pendingPhotos.length.toLocaleString() + " photos sorted"}</span><span className="text-[#76A875] tabular-nums">{progress}%</span></div><div className="h-3 overflow-hidden rounded-full border border-white bg-[#E8EAE9] p-[2px] shadow-inner"><motion.div className="h-full rounded-full bg-gradient-to-r from-[#A8CDA0] via-[#83B77D] to-[#6FA66D]" animate={{ width: progress + "%" }} transition={{ duration: reducedMotion ? 0 : 0.35, ease: "easeOut" }} /></div></div>
             <LayoutGroup>
               <div className="relative mb-7 flex min-h-[260px] flex-1 items-center justify-center sm:min-h-[300px] md:min-h-[340px]">
                 <AnimatePresence mode="wait">
                   {phase !== "complete" ? <motion.div key="pile" initial={reducedMotion ? false : { opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .94, y: -12 }} className="relative h-[250px] w-full max-w-[660px] overflow-hidden rounded-[32px] border border-white/90 bg-white/45 shadow-[inset_0_2px_20px_rgba(80,90,100,.035)] sm:h-[300px] md:h-[330px]">
-                    <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-full border border-white bg-white/85 px-3 py-1.5 text-[10px] font-extrabold text-[#858B95] shadow-sm backdrop-blur"><Images size={13} className="text-[#80A97A]" />{phase === "scanning" ? "PHOTO FOLDER" : "UNSORTED PILE"}<span className="rounded-full bg-[#F0F2EF] px-2 py-0.5 text-[#69736A]">{phase === "scanning" ? scan.total.toLocaleString() : unsorted.length.toLocaleString()}</span></div>
-                    {phase === "scanning" ? <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8DA58B]"><LoaderCircle size={34} className="animate-spin" /><span className="mt-3 text-xs font-bold text-[#969CA4]">Reading your photo details locally…</span></div> : unsorted.slice(0, 90).map((photo, index) => <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: 100 - index }}><img src={photo.src} alt="" draggable="false" loading="eager" decoding="async" className="h-full w-full select-none object-cover" /></motion.div>)}
+                    <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-full border border-white bg-white/85 px-3 py-1.5 text-[10px] font-extrabold text-[#858B95] shadow-sm backdrop-blur"><Images size={13} className="text-[#80A97A]" />{phase === "warming" ? "GETTING READY" : phase === "scanning" ? "PHOTO FOLDER" : "UNSORTED PILE"}<span className="rounded-full bg-[#F0F2EF] px-2 py-0.5 text-[#69736A]">{phase === "warming" ? "…" : phase === "scanning" ? scan.total.toLocaleString() : unsorted.length.toLocaleString()}</span></div>
+                    {phase === "warming" || phase === "scanning" ? <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8DA58B]"><LoaderCircle size={34} className="animate-spin" /><span className="mt-3 text-xs font-bold text-[#969CA4]">{phase === "warming" ? "Warming up engine… this can take a moment on the first scan." : "Reading your photo details locally…"}</span></div> : unsorted.slice(0, 90).map((photo, index) => <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: 100 - index }}><img src={photo.src} alt="" draggable="false" loading="eager" decoding="async" className="h-full w-full select-none object-cover" /></motion.div>)}
                     {phase === "sorting" && <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex justify-center"><span className="rounded-full bg-white/80 px-3 py-1.5 text-[10px] font-bold text-[#969CA4] shadow-sm backdrop-blur">Your original photos are staying safely in place</span></div>}
-                  </motion.div> : <DeclutterCelebration plan={analysisPlan} onOpenLibrary={() => window.dispatchEvent(new CustomEvent("storogram:open-library", { detail: { photos: pendingPhotos, plan: analysisPlan } }))} onReplay={restartAnimation} />}
+                  </motion.div> : <DeclutterCelebration plan={analysisPlan} totalPhotos={currentScanTotal} onOpenLibrary={() => window.dispatchEvent(new CustomEvent("storogram:open-library"))} onReplay={restartAnimation} />}
                 </AnimatePresence>
               </div>
               <div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-[#454A53]">Everything in its place</h2><p className="mt-0.5 text-[10px] font-semibold text-[#A1A6AE]">Categories are based on the local analysis results</p></div><span className="rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-[#8D949C] shadow-sm">{sortedIds.length.toLocaleString()} sorted</span></div>

@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 try:
-    from PIL import Image, ImageFilter, ImageStat, ExifTags, UnidentifiedImageError
+    from PIL import Image, ImageFilter, ImageStat, ImageOps, ExifTags, UnidentifiedImageError
     import imagehash
 except ImportError as exc:
     print(
@@ -466,6 +466,8 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
         },
         "total_processed": len(analysed),
         "total_found": total,
+        "current_scan_total": total,
+        "current_scan_processed": len(analysed),
         "failed_count": len(failed),
         "buckets": {
             "years": dict(sorted(years.items())),
@@ -487,20 +489,20 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
 def collision_safe_path(directory: Path, source: Path) -> Path:
     """Return a destination that never overwrites an existing file."""
     candidate = directory / source.name
-    if not candidate.exists():
+    if not candidate.exists() and not candidate.is_symlink():
         return candidate
     stem, suffix = source.stem, source.suffix
     index = 1
     while True:
         candidate = directory / f"{stem}_{index}{suffix}"
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate
         index += 1
 
 
-def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str, undo_log_path: Optional[str] = None) -> dict:
+def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str, undo_log_path: Optional[str] = None, selected_paths: Optional[Sequence[str]] = None, trip_name: str = "") -> dict:
     """Execute only paths explicitly listed in a previously reviewed sort plan."""
-    if action_type not in {"move_years", "trash_duplicates"}:
+    if action_type not in {"move_years", "trash_duplicates", "move_selected_to_trip"}:
         raise ValueError(f"Unsupported action type: {action_type}")
 
     plan_file = Path(plan_path).expanduser().resolve(strict=True)
@@ -530,6 +532,17 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         if destination_root == source_root or destination_root.is_relative_to(source_root) or source_root.is_relative_to(destination_root):
             raise ValueError("Choose a destination folder separate from (and outside) the original photo folder.")
         destination_root.mkdir(parents=True, exist_ok=True)
+        trusted_roots = [source_root]
+        library_meta = plan.get("_library", {})
+        if isinstance(library_meta, dict) and isinstance(library_meta.get("source_roots"), list):
+            for root_value in library_meta["source_roots"]:
+                if isinstance(root_value, str) and root_value:
+                    try:
+                        root_path = Path(root_value).expanduser().resolve(strict=True)
+                        if root_path.is_dir() and root_path not in trusted_roots:
+                            trusted_roots.append(root_path)
+                    except OSError:
+                        continue
         jobs = []
         for year, paths in sorted(years.items(), reverse=True):
             if not isinstance(year, str) or not (len(year) == 4 and year.isdigit()):
@@ -545,9 +558,20 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         moved_files = []
         errors = []
         undo_file = Path(undo_log_path).expanduser() if undo_log_path else plan_file.with_name("undo_log.json")
-        undo_entries = []
-        # Start a fresh, durable undo record for this latest sort operation.
-        atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": []})
+        # Keep earlier moves in the same undo chain. This matters when a user
+        # creates a Trip Folder first and organises the year folders afterwards.
+        if undo_file.is_file():
+            try:
+                with undo_file.open("r", encoding="utf-8") as handle:
+                    existing_undo = json.load(handle)
+                undo_entries = list(existing_undo.get("moves", [])) if isinstance(existing_undo.get("moves"), list) else []
+                created_at = existing_undo.get("created_at") or datetime.now().isoformat()
+            except Exception:
+                raise ValueError("The existing undo history could not be read. No photos were moved.")
+        else:
+            undo_entries = []
+            created_at = datetime.now().isoformat()
+        atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
         for index, (year, raw_source) in enumerate(jobs, start=1):
             try:
                 if raw_source.is_symlink():
@@ -562,13 +586,22 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 if source.parent == year_dir.resolve():
                     skipped += 1
                 else:
-                    if not source.is_relative_to(source_root):
-                        raise ValueError("Source path is outside the original scanned folder.")
-                    target = collision_safe_path(year_dir, source)
-                    shutil.move(str(source), str(target))
-                    moved_files.append({"source": str(source), "destination": str(target), "year": year})
+                    if not any(source.is_relative_to(root) for root in trusted_roots):
+                        raise ValueError("Source path is outside the folders scanned into this library.")
+                    source_year_dir = next((parent for parent in (source.parent, *source.parent.parents) if parent.name == year), None)
+                    relative_path = source.relative_to(source_year_dir) if source_year_dir else Path(source.name)
+                    target_dir = year_dir / relative_path.parent
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    target = collision_safe_path(target_dir, source)
                     undo_entries.append({"original_path": str(source), "moved_path": str(target)})
-                    atomic_write_json(undo_file, {"version": 1, "created_at": datetime.now().isoformat(), "moves": undo_entries})
+                    atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                    try:
+                        shutil.move(str(source), str(target))
+                    except Exception:
+                        undo_entries.pop()
+                        atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                        raise
+                    moved_files.append({"source": str(source), "destination": str(target), "year": year})
                     moved += 1
             except FileNotFoundError:
                 skipped += 1
@@ -585,17 +618,23 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                     "percent": round(index / total * 100, 2) if total else 100,
                 })
         if moved_files:
-            path_mapping = {item["source"]: item["destination"] for item in moved_files}
+            path_mapping = {
+                str(Path(item["source"]).expanduser().resolve(strict=False)): item["destination"]
+                for item in moved_files
+            }
+            def mapped_path(raw_path):
+                key = str(Path(raw_path).expanduser().resolve(strict=False))
+                return path_mapping.get(key, raw_path)
             for year, paths in list(years.items()):
-                years[year] = [path_mapping.get(path, path) for path in paths]
+                years[year] = [mapped_path(path) for path in paths]
             for key in ("best_shots", "duplicates", "screenshots"):
                 if isinstance(buckets.get(key), list):
-                    buckets[key] = [path_mapping.get(path, path) for path in buckets[key]]
+                    buckets[key] = [mapped_path(path) for path in buckets[key]]
             records = plan.get("photo_records", {})
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
-                    new_path = path_mapping.get(old_path, old_path)
+                    new_path = mapped_path(old_path)
                     if isinstance(record, dict):
                         record["path"] = new_path
                     remapped_records[new_path] = record
@@ -603,6 +642,167 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             atomic_write_json(plan_file, plan)
         summary = {"type": "complete", "action_type": action_type, "destination": str(destination_root),
                    "total": total, "moved": moved, "skipped": skipped, "failed": failed, "moved_files": moved_files, "undo_available": bool(moved_files), "errors": errors}
+        emit(summary)
+        return summary
+
+    if action_type == "move_selected_to_trip":
+        safe_name = trip_name.strip() if isinstance(trip_name, str) else ""
+        invalid_chars = '<>:"/\\|?*'
+        reserved_names = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+        if (not safe_name or len(safe_name) > 80 or safe_name in {".", ".."}
+                or any(ch in invalid_chars or ord(ch) < 32 for ch in safe_name)
+                or safe_name.endswith((".", " "))
+                or safe_name.split(".")[0].upper() in reserved_names):
+            raise ValueError("Enter a valid trip name (up to 80 characters; avoid / \\ : * ? \" < > |).")
+        if not isinstance(selected_paths, (list, tuple)) or not selected_paths:
+            raise ValueError("Select at least one photo to add to a trip.")
+        years = buckets.get("years")
+        if not isinstance(years, dict):
+            raise ValueError("The library does not contain year folders.")
+        allowed = {}
+        for year, paths in years.items():
+            if not isinstance(year, str) or not (len(year) == 4 and year.isdigit()) or not isinstance(paths, list):
+                continue
+            for path in paths:
+                if isinstance(path, str):
+                    allowed[path] = year
+        records = plan.get("photo_records", {}) if isinstance(plan.get("photo_records"), dict) else {}
+        unique_paths = list(dict.fromkeys(str(path) for path in selected_paths if isinstance(path, str) and path))
+        if len(unique_paths) != len(selected_paths):
+            raise ValueError("The selected photo list contains invalid entries.")
+        resolved_jobs = []
+        for raw_path in unique_paths:
+            raw_source = Path(raw_path).expanduser()
+            if raw_source.is_symlink() or raw_source.parent.is_symlink():
+                raise ValueError("Symbolic-link photos cannot be moved into a trip.")
+            try:
+                source = raw_source.resolve(strict=True)
+            except FileNotFoundError:
+                raise ValueError(f"Selected photo is missing and cannot be moved: {raw_source.name}")
+            if not source.is_file():
+                raise ValueError("A selected library photo is no longer available as a regular file.")
+            record = records.get(raw_path, {}) if isinstance(records, dict) else {}
+            normalized_raw = str(raw_source.resolve(strict=False))
+            year = allowed.get(raw_path)
+            if not year:
+                year = next((bucket_year for bucket_year, bucket_paths in years.items()
+                             if isinstance(bucket_paths, list) and any(
+                                 isinstance(item, str) and str(Path(item).expanduser().resolve(strict=False)) == normalized_raw
+                                 for item in bucket_paths
+                             )), None)
+            if not year and isinstance(record, dict):
+                candidate_year = str(record.get("year") or "")
+                if len(candidate_year) == 4 and candidate_year.isdigit():
+                    year = candidate_year
+            if not year:
+                year = next((parent.name for parent in (source.parent, *source.parent.parents)
+                             if len(parent.name) == 4 and parent.name.isdigit()), None)
+            if not year and isinstance(record, dict) and record.get("exif_date"):
+                candidate_year = str(record.get("exif_date"))[:4]
+                if len(candidate_year) == 4 and candidate_year.isdigit():
+                    year = candidate_year
+            if not year:
+                year = str(datetime.fromtimestamp(source.stat().st_mtime).year)
+            resolved_jobs.append((year, source))
+
+        # All selected photos go into one trip folder under the year represented
+        # most often in the selection. Ties prefer the most recent year.
+        year_counts = defaultdict(int)
+        for year, _source in resolved_jobs:
+            year_counts[year] += 1
+        destination_year = sorted(year_counts, key=lambda year: (-year_counts[year], -int(year)))[0]
+        majority_source = next(source for year, source in resolved_jobs if year == destination_year)
+        majority_year_dir = next(
+            (parent for parent in (majority_source.parent, *majority_source.parent.parents)
+             if parent.name == destination_year),
+            source_root / destination_year,
+        )
+        jobs = [(destination_year, source) for _year, source in resolved_jobs]
+        total = len(jobs)
+        emit({"type": "start", "stage": "move_selected_to_trip", "total": total})
+        moved = skipped = failed = 0
+        moved_files, errors, undo_entries = [], [], []
+        undo_file = Path(undo_log_path).expanduser() if undo_log_path else plan_file.with_name("undo_log.json")
+        if undo_file.is_file():
+            try:
+                with undo_file.open("r", encoding="utf-8") as handle:
+                    existing_undo = json.load(handle)
+                undo_entries = list(existing_undo.get("moves", [])) if isinstance(existing_undo.get("moves"), list) else []
+                created_at = existing_undo.get("created_at") or datetime.now().isoformat()
+            except Exception:
+                raise ValueError("The existing undo history could not be read. No photos were moved.")
+        else:
+            created_at = datetime.now().isoformat()
+
+        for index, (year, source) in enumerate(jobs, start=1):
+            try:
+                year_dir = majority_year_dir
+                if year_dir.is_symlink():
+                    raise ValueError("The year folder is a symbolic link.")
+                year_dir.mkdir(parents=True, exist_ok=True)
+                trip_dir = year_dir / safe_name
+                if trip_dir.is_symlink():
+                    raise ValueError("The trip folder is a symbolic link.")
+                trip_dir.mkdir(exist_ok=True)
+                if source.parent == trip_dir:
+                    skipped += 1
+                    continue
+                target = collision_safe_path(trip_dir, source)
+                undo_entries.append({"original_path": str(source), "moved_path": str(target)})
+                atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                try:
+                    shutil.move(str(source), str(target))
+                except Exception:
+                    undo_entries.pop()
+                    atomic_write_json(undo_file, {"version": 1, "created_at": created_at, "moves": undo_entries})
+                    raise
+                moved_files.append({"source": str(source), "destination": str(target), "year": year})
+                moved += 1
+            except FileNotFoundError:
+                skipped += 1
+            except Exception as exc:
+                failed += 1
+                if len(errors) < 100:
+                    errors.append({"path": str(source), "reason": str(exc)[:300]})
+                warn(f"Could not move photo into trip folder: {source}: {exc}")
+            if index % 10 == 0 or index == total:
+                emit({"type": "progress", "stage": "move_selected_to_trip", "processed": index,
+                      "total": total, "moved": moved, "skipped": skipped, "failed": failed,
+                      "percent": round(index / total * 100, 2) if total else 100})
+
+        if moved_files:
+            path_mapping = {
+                str(Path(item["source"]).expanduser().resolve(strict=False)): item["destination"]
+                for item in moved_files
+            }
+            selected_normalized = set(path_mapping)
+            def trip_mapped_path(raw_path):
+                key = str(Path(raw_path).expanduser().resolve(strict=False))
+                return path_mapping.get(key, raw_path)
+            for year, paths in list(years.items()):
+                years[year] = [path for path in paths
+                               if str(Path(path).expanduser().resolve(strict=False)) not in selected_normalized]
+            years.setdefault(destination_year, [])
+            years[destination_year] = list(dict.fromkeys(
+                years[destination_year] + [item["destination"] for item in moved_files]
+            ))
+            for key in ("best_shots", "duplicates", "screenshots"):
+                if isinstance(buckets.get(key), list):
+                    buckets[key] = [trip_mapped_path(path) for path in buckets[key]]
+            if isinstance(records, dict):
+                remapped_records = {}
+                for old_path, record in records.items():
+                    new_path = trip_mapped_path(old_path)
+                    if isinstance(record, dict):
+                        record["path"] = new_path
+                    remapped_records[new_path] = record
+                plan["photo_records"] = remapped_records
+            atomic_write_json(plan_file, plan)
+
+        first_destination = str(Path(moved_files[0]["destination"]).parent) if moved_files else ""
+        summary = {"type": "complete", "action_type": action_type, "destination": first_destination,
+                   "destination_year": destination_year, "trip_name": safe_name, "total": total, "moved": moved, "skipped": skipped,
+                   "failed": failed, "moved_files": moved_files, "undo_available": bool(undo_entries), "errors": errors}
         emit(summary)
         return summary
 
@@ -670,6 +870,125 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
     emit(summary)
     return summary
 
+
+
+def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
+    """Safely repair stale library paths using unique filename + recorded-size matches."""
+    plan_file = Path(plan_path).expanduser().resolve(strict=True)
+    search_root = Path(search_root_value).expanduser().resolve(strict=True)
+    if not plan_file.is_file() or not search_root.is_dir():
+        raise ValueError("Choose an existing photo folder to search.")
+    with plan_file.open("r", encoding="utf-8") as handle:
+        plan = json.load(handle)
+    buckets = plan.get("buckets")
+    if not isinstance(buckets, dict):
+        raise ValueError("The saved library has no photo buckets.")
+
+    all_paths = set()
+    years = buckets.get("years", {})
+    if isinstance(years, dict):
+        for paths in years.values():
+            if isinstance(paths, list): all_paths.update(p for p in paths if isinstance(p, str))
+    for key in ("best_shots", "duplicates", "screenshots"):
+        if isinstance(buckets.get(key), list): all_paths.update(p for p in buckets[key] if isinstance(p, str))
+    records = plan.get("photo_records", {}) if isinstance(plan.get("photo_records"), dict) else {}
+    missing = [path for path in all_paths if not Path(path).is_file()]
+    if not missing:
+        return {"type": "complete", "relinked": 0, "remaining_missing": 0, "ambiguous": 0,
+                "summary": "Successfully relinked 0 photos. 0 photos are still missing.", "plan": plan}
+
+    by_name_size = defaultdict(list)
+    by_name = defaultdict(list)
+    for candidate in discover_images(search_root):
+        try:
+            if candidate.is_symlink() or not candidate.is_file(): continue
+            resolved = str(candidate.resolve(strict=True))
+            by_name[candidate.name.casefold()].append(resolved)
+            by_name_size[(candidate.name.casefold(), candidate.stat().st_size)].append(resolved)
+        except OSError:
+            continue
+
+    mapping = {}
+    ambiguous = 0
+    for old_path in missing:
+        old = Path(old_path)
+        record = records.get(old_path, {}) if isinstance(records, dict) else {}
+        expected_size = record.get("size_bytes") if isinstance(record, dict) else None
+        candidates = by_name_size.get((old.name.casefold(), int(expected_size)), []) if expected_size is not None else []
+        if len(candidates) == 1:
+            mapping[old_path] = candidates[0]
+            continue
+        if len(candidates) > 1:
+            ambiguous += 1
+            continue
+        # File size can legitimately change when users re-export, optimize, or
+        # restore a photo. If there is exactly one same-name candidate in the
+        # chosen search tree, it is a safe deterministic fallback.
+        name_candidates = by_name.get(old.name.casefold(), [])
+        if len(name_candidates) == 1:
+            mapping[old_path] = name_candidates[0]
+        elif len(name_candidates) > 1:
+            ambiguous += 1
+
+    if mapping:
+        for year, paths in list(years.items()) if isinstance(years, dict) else []:
+            years[year] = list(dict.fromkeys(mapping.get(path, path) for path in paths))
+        for key in ("best_shots", "duplicates", "screenshots"):
+            if isinstance(buckets.get(key), list):
+                buckets[key] = list(dict.fromkeys(mapping.get(path, path) for path in buckets[key]))
+        updated_records = {}
+        for old_path, record in records.items():
+            new_path = mapping.get(old_path, old_path)
+            if isinstance(record, dict): record["path"] = new_path
+            updated_records[new_path] = record
+        plan["photo_records"] = updated_records
+        library_meta = plan.setdefault("_library", {})
+        if isinstance(library_meta, dict):
+            roots = library_meta.setdefault("source_roots", [])
+            if isinstance(roots, list) and str(search_root) not in roots:
+                roots.append(str(search_root))
+        # Make the newly located backup folder the active root so subsequent
+        # rescan and file actions do not depend on a stale, disconnected path.
+        plan["source_root"] = str(search_root)
+        settings = plan.setdefault("_settings", {})
+        if isinstance(settings, dict): settings["backup_destination"] = str(search_root)
+        atomic_write_json(plan_file, plan)
+
+    remaining = sum(1 for path in all_paths if not Path(mapping.get(path, path)).is_file())
+    summary = f"Successfully relinked {len(mapping)} photos. {remaining} photos are still missing."
+    return {"type": "complete", "relinked": len(mapping), "remaining_missing": remaining,
+            "ambiguous": ambiguous, "summary": summary, "plan": plan}
+
+
+def create_preview(source_value: str, preview_dir_value: str) -> dict:
+    """Create a browser-safe JPEG preview in the app cache without changing the source."""
+    try:
+        import pillow_heif  # type: ignore
+        pillow_heif.register_heif_opener()
+    except ImportError:
+        pass
+    source = Path(source_value).expanduser().resolve(strict=True)
+    if not source.is_file():
+        raise ValueError("The selected photo is not a regular file.")
+    preview_dir = Path(preview_dir_value).expanduser().resolve()
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    stat = source.stat()
+    cache_key = hashlib.sha256(
+        f"{source}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8", errors="replace")
+    ).hexdigest()
+    destination = preview_dir / f"{cache_key}.jpg"
+    if not destination.is_file():
+        with Image.open(source) as opened:
+            image = ImageOps.exif_transpose(opened)
+            image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            if image.mode not in ("RGB", "L"):
+                image = image.convert("RGB")
+            elif image.mode == "L":
+                image = image.convert("RGB")
+            temporary = destination.with_suffix(".tmp.jpg")
+            image.save(temporary, format="JPEG", quality=86, optimize=True)
+            temporary.replace(destination)
+    return {"type": "complete", "preview_path": str(destination), "source": str(source)}
 
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -795,12 +1114,18 @@ def undo_last_sort(undo_log_path: str) -> dict:
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
     parser.add_argument("folder", nargs="?", help="Folder to scan recursively")
-    parser.add_argument("--action", choices=["move_years", "trash_duplicates"], help="Execute a reviewed sort plan")
+    parser.add_argument("--action", choices=["move_years", "trash_duplicates", "move_selected_to_trip"], help="Execute a reviewed sort plan")
     parser.add_argument("--undo-last-sort", action="store_true", help="Undo the most recent year-folder move")
     parser.add_argument("--undo-log", help="App-data undo_log.json path")
     parser.add_argument("--copy-source", help="Copy supported photos from this source folder into --destination before analysis")
     parser.add_argument("--plan", help="Path to the reviewed sort_plan.json")
     parser.add_argument("--destination", default="", help="Destination base folder for move_years")
+    parser.add_argument("--selected-path", action="append", default=[], help="Selected library photo path (repeat for multiple photos)")
+    parser.add_argument("--trip-name", default="", help="Name of the destination trip folder")
+    parser.add_argument("--make-preview", help="Create a browser-safe cached JPEG preview for one photo")
+    parser.add_argument("--preview-dir", help="Directory for cached JPEG previews")
+    parser.add_argument("--relink-library", help="Repair missing paths in a saved library JSON file")
+    parser.add_argument("--search-root", help="Folder to search when relinking library photos")
     parser.add_argument(
         "--output",
         default="sort_plan.json",
@@ -823,6 +1148,28 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.relink_library:
+        if not args.search_root:
+            warn("--search-root is required with --relink-library")
+            return 2
+        try:
+            emit(relink_library_paths(args.relink_library, args.search_root))
+            return 0
+        except Exception as exc:
+            warn(f"Could not relink library photos: {exc}")
+            return 1
+
+    if args.make_preview:
+        if not args.preview_dir:
+            warn("--preview-dir is required with --make-preview")
+            return 2
+        try:
+            emit(create_preview(args.make_preview, args.preview_dir))
+            return 0
+        except Exception as exc:
+            warn(f"Could not create photo preview: {exc}")
+            return 1
+
     if args.undo_last_sort:
         if not args.undo_log:
             warn("--undo-log is required with --undo-last-sort")
@@ -856,7 +1203,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             warn("--destination is required for move_years")
             return 2
         try:
-            execute_sort_plan(args.plan, args.action, args.destination, args.undo_log)
+            execute_sort_plan(args.plan, args.action, args.destination, args.undo_log, args.selected_path, args.trip_name)
             return 0
         except KeyboardInterrupt:
             warn("Interrupted. Files already moved to year folders or Trash remain there; no permanent deletion occurred.")
