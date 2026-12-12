@@ -466,6 +466,8 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
         },
         "total_processed": len(analysed),
         "total_found": total,
+        "current_scan_total": total,
+        "current_scan_processed": len(analysed),
         "failed_count": len(failed),
         "buckets": {
             "years": dict(sorted(years.items())),
