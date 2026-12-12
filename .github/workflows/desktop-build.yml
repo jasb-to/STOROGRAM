@@ -89,6 +89,15 @@ jobs:
       - name: Build Tauri desktop installer
         run: npm run tauri -- build
 
+      - name: Ad-hoc sign macOS app bundle
+        if: runner.os == 'macOS'
+        run: |
+          APP="src-tauri/target/release/bundle/macos/STOROGRAM.app"
+          codesign --force --deep --sign - --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          DMG="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -n "$DMG"
+          hdiutil create -volname "STOROGRAM" -srcfolder "$APP" -ov -format UDZO "$DMG"
       - name: Verify engine inside macOS app bundle
         if: runner.os == 'macOS'
         run: |
