@@ -164,20 +164,23 @@ fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<
         .map_err(|e| format!("Engine finished, but sort_plan.json could not be read: {e}"))?;
     let plan: Value = serde_json::from_str(&plan_text)
         .map_err(|e| format!("sort_plan.json is invalid JSON: {e}"))?;
-    let mut plan = persist_merged_library(&app, plan)?;
+    // Keep the scan result separate from the persistent library. The Theater
+    // receives only this run's sort_plan.json; the merged library is saved for
+    // the Library screen and is loaded only when the user chooses "View Library".
+    let current_scan_plan = plan.clone();
+    let mut merged_library = persist_merged_library(&app, plan)?;
     if let Some(destination) = backup_destination {
-        if let Some(object) = plan.as_object_mut() {
+        if let Some(object) = merged_library.as_object_mut() {
             let settings = object.entry("_settings").or_insert_with(|| serde_json::json!({}));
             if !settings.is_object() { *settings = serde_json::json!({}); }
             settings["backup_destination"] = Value::String(destination);
         }
         let library_path = library_file(&app)?;
-        write_library(&library_path, &plan)?;
+        write_library(&library_path, &merged_library)?;
     }
 
-    // Explicitly allow only the photo files returned by this analysis through
-    // Tauri's asset protocol. This avoids granting blanket filesystem access.
-    for path in collect_photo_paths(&plan) {
+    // Grant image access only to paths in this scan's sort_plan.json.
+    for path in collect_photo_paths(&current_scan_plan) {
         if path.is_file() {
             app.asset_protocol_scope()
                 .allow_file(path)
@@ -185,10 +188,10 @@ fn run_analysis(app: AppHandle, folder_path: String, backup_destination: Option<
         }
     }
 
-    // persist_merged_library has already attached the durable AppData library path.
-    // File actions must always read and update library.json, never the temporary cache plan.
-    emit_json(&app, "analysis_complete", plan.clone());
-    Ok(plan)
+    emit_json(&app, "analysis_complete", current_scan_plan);
+    // Keep the command return value as the durable library for callers that
+    // explicitly request it; the Theater consumes the separate event above.
+    Ok(merged_library)
 }
 
 #[tauri::command]
