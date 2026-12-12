@@ -7,12 +7,12 @@ function formatBytes(bytes) {
   return mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : mb.toFixed(1) + " MB";
 }
 
-export default function DeclutterCelebration({ plan, onOpenLibrary, onReplay }) {
+export default function DeclutterCelebration({ plan, totalPhotos, onOpenLibrary, onReplay }) {
   const reducedMotion = useReducedMotion();
   const records = plan?.photo_records ?? {};
   const duplicateBytes = Number(plan?.duplicate_stats?.identified_bytes ?? 0);
   const groups = Number(plan?.duplicate_stats?.groups_identified ?? plan?.duplicate_groups ?? 0);
-  const photos = Number(plan?.total_found ?? plan?.total_processed ?? 0);
+  const photos = Number(totalPhotos ?? plan?.current_scan_total ?? plan?.total_found ?? plan?.total_processed ?? 0);
   const screenshots = Object.values(records).filter((record) => record?.is_screenshot).length;
   const pieces = Array.from({ length: 26 }, (_, i) => i);
   return <motion.div initial={reducedMotion ? false : { opacity: 0, y: 18, scale: .97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: "spring", stiffness: 230, damping: 24 }} className="relative flex w-full max-w-3xl flex-col items-center overflow-hidden rounded-[34px] border border-white bg-white px-6 py-10 text-center shadow-soft sm:px-10 sm:py-12">
