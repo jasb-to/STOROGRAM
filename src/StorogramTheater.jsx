@@ -109,10 +109,19 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
           setAnalysisPlan(plan);
           window.dispatchEvent(new CustomEvent("storogram:library-updated", { detail: { plan } }));
           const allPhotos = makePhotoList(plan);
-          // The merged library can contain older scans as well as this scan.
-          // Animate only the number of images processed in the current run.
+          // The persistent library merges earlier scans. Keep the theater focused
+          // on files inside the root scanned in this run, not the whole library.
+          const scannedRoot = String(plan.source_root ?? "").replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
+          const currentRunPhotos = scannedRoot
+            ? allPhotos.filter((photo) => {
+                const photoPath = String(photo.path).replace(/\\/g, "/").toLowerCase();
+                return photoPath.startsWith(scannedRoot + "/");
+              })
+            : [];
           const processedCount = Number(plan.total_processed ?? plan.total_found ?? allPhotos.length);
-          const photos = allPhotos.slice(0, Math.max(0, processedCount));
+          const photos = currentRunPhotos.length
+            ? currentRunPhotos
+            : allPhotos.slice(0, Math.max(0, processedCount));
           setPendingPhotos(photos);
           setSortedIds([]);
           setPlanSummary({ totalFound: plan.total_found ?? photos.length, totalProcessed: plan.total_processed ?? photos.length, failed: plan.failed_count ?? 0, years: Object.keys(plan.buckets?.years ?? {}).length, yearLabels: Object.keys(plan.buckets?.years ?? {}).sort() });
