@@ -557,9 +557,19 @@ def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) ->
                 year = str(record.get("year"))
                 category = year if len(year) == 4 and year.isdigit() else "Unknown Date"
 
-            target_dir = destination / category
-            if target_dir.is_symlink():
+            category_root = destination / category
+            if category_root.is_symlink():
                 raise ValueError("A destination category folder is a symbolic link.")
+            if source.is_relative_to(category_root.resolve(strict=False)):
+                relative_parent = source.relative_to(category_root.resolve(strict=False)).parent
+                target_dir = category_root / relative_parent
+            else:
+                target_dir = category_root
+            current = destination
+            for part in target_dir.relative_to(destination).parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("A destination subfolder is a symbolic link.")
             target_dir.mkdir(parents=True, exist_ok=True)
             if source.parent == target_dir.resolve():
                 mapping[raw_path] = str(source)
