@@ -120,6 +120,94 @@ class LibraryRelinkTests(unittest.TestCase):
             self.assertEqual(json.loads(plan_file.read_text(encoding="utf-8"))["buckets"]["years"]["2025"], [str(missing)])
 
 
+class OrganisedBackupTests(unittest.TestCase):
+    def test_organise_backup_includes_every_category_and_preserves_external_originals(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "originals"
+            backup = root / "backup"
+            source.mkdir()
+            backup.mkdir()
+            files = {
+                "dated.jpg": b"dated photo",
+                "duplicate.jpg": b"duplicate copy",
+                "screen.jpg": b"screenshot",
+                "unknown.jpg": b"unknown date",
+                "unreadable.jpg": b"not decodable but still copied",
+            }
+            paths = {}
+            for name, data in files.items():
+                path = source / name
+                path.write_bytes(data)
+                paths[name] = str(path)
+            plan_file = root / "library.json"
+            plan = {
+                "source_root": str(source),
+                "all_photo_paths": list(paths.values()),
+                "photo_records": {
+                    paths["dated.jpg"]: {"path": paths["dated.jpg"], "year": 2022, "date_source": "exif"},
+                    paths["duplicate.jpg"]: {"path": paths["duplicate.jpg"], "year": 2021, "date_source": "exif"},
+                    paths["screen.jpg"]: {"path": paths["screen.jpg"], "year": 2023, "date_source": "exif", "is_screenshot": True},
+                    paths["unknown.jpg"]: {"path": paths["unknown.jpg"], "year": 1970, "date_source": "unknown"},
+                },
+                "buckets": {
+                    "years": {"2022": [paths["dated.jpg"]], "2021": [paths["duplicate.jpg"]]},
+                    "best_shots": [], "duplicates": [paths["duplicate.jpg"]],
+                    "screenshots": [paths["screen.jpg"]], "unknown_date": [],
+                },
+                "errors": [{"path": paths["unreadable.jpg"], "reason": "decoder failed"}],
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+
+            result = engine.execute_sort_plan(str(plan_file), "organize_backup", str(backup))
+            updated = json.loads(plan_file.read_text(encoding="utf-8"))
+
+            expected = {
+                "dated.jpg": backup / "2022" / "dated.jpg",
+                "duplicate.jpg": backup / "Duplicates" / "duplicate.jpg",
+                "screen.jpg": backup / "Screenshots" / "screen.jpg",
+                "unknown.jpg": backup / "Unknown Date" / "unknown.jpg",
+                "unreadable.jpg": backup / "Unknown Date" / "unreadable.jpg",
+            }
+            for name, target in expected.items():
+                self.assertTrue(target.is_file(), name)
+                self.assertEqual(target.read_bytes(), files[name])
+                self.assertEqual((source / name).read_bytes(), files[name])
+                self.assertIn(str(target), updated["all_photo_paths"])
+            self.assertEqual(updated["buckets"]["unknown_date"], [
+                str(expected["unknown.jpg"]), str(expected["unreadable.jpg"])
+            ])
+            self.assertEqual(updated["buckets"]["duplicates"], [str(expected["duplicate.jpg"])])
+            self.assertEqual(updated["buckets"]["screenshots"], [str(expected["screen.jpg"])])
+            self.assertEqual(result["failed"], 0)
+            self.assertEqual(result["organised"], 5)
+            self.assertEqual(len(updated["photo_records"]), 4)
+
+    def test_organise_backup_never_overwrites_existing_destination_files(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, backup = root / "source", root / "backup"
+            source.mkdir()
+            backup.mkdir()
+            photo = source / "same.jpg"
+            photo.write_bytes(b"new photo")
+            year_dir = backup / "2024"
+            year_dir.mkdir()
+            (year_dir / "same.jpg").write_bytes(b"existing file")
+            plan_file = root / "library.json"
+            plan = {
+                "source_root": str(source),
+                "all_photo_paths": [str(photo)],
+                "photo_records": {str(photo): {"path": str(photo), "year": 2024, "date_source": "exif"}},
+                "buckets": {"years": {"2024": [str(photo)]}, "best_shots": [], "duplicates": [], "screenshots": []},
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+            result = engine.execute_sort_plan(str(plan_file), "organize_backup", str(backup))
+            self.assertEqual((year_dir / "same.jpg").read_bytes(), b"existing file")
+            self.assertEqual((year_dir / "same_1.jpg").read_bytes(), b"new photo")
+            self.assertEqual(result["failed"], 0)
+
+
 class TripFolderTests(unittest.TestCase):
     def make_plan(self, root: Path, library_photo: Path, plan_file: Path):
         plan = {
