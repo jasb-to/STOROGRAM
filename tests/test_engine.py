@@ -237,6 +237,7 @@ class TripFolderTests(unittest.TestCase):
     def make_plan(self, root: Path, library_photo: Path, plan_file: Path):
         plan = {
             "source_root": str(root / "backup"),
+            "all_photo_paths": [str(library_photo)],
             "buckets": {
                 "years": {"2025": [str(library_photo)]},
                 "best_shots": [],
@@ -280,6 +281,7 @@ class TripFolderTests(unittest.TestCase):
             trip_path = destination / "2025" / "Dubai" / "family.jpg"
             self.assertTrue(trip_path.is_file())
             self.assertEqual(trip_result["moved"], 1)
+            self.assertEqual(json.loads(plan_file.read_text(encoding="utf-8"))["all_photo_paths"], [str(trip_path)])
 
             undo = engine.undo_last_sort(str(undo_log))
             self.assertTrue(library_copy.is_file())
