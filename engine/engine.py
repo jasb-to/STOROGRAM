@@ -618,6 +618,7 @@ def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) ->
             if isinstance(item, dict) and isinstance(item.get("path"), str):
                 item["path"] = mapped(item["path"])
     plan["_settings"] = {**(plan.get("_settings") or {}), "backup_destination": str(destination)}
+    plan["backup_organize_errors"] = errors
     atomic_write_json(plan_file, plan)
 
     summary = {"type": "complete", "action_type": "organize_backup", "stage": "organize_backup",
