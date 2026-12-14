@@ -206,7 +206,22 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
   }, [mode, initialFolder, selectFolder]);
 
   const organizeMyBackup = useCallback(async () => {
-    const destination = selectedDestination || defaultBackupDestination || (mode === "rescan" ? initialFolder : "");
+    let destination = selectedDestination || defaultBackupDestination || (mode === "rescan" ? initialFolder : "");
+    if (!destination || (mode === "rescan" && !defaultBackupDestination && destination === initialFolder)) {
+      try {
+        const selected = await openDialog({ directory: true, multiple: false, title: "Choose a separate safe backup destination" });
+        if (!selected || Array.isArray(selected)) return;
+        if (selected === initialFolder) {
+          setOrganizeError("Choose a different folder so your original photos remain untouched.");
+          return;
+        }
+        destination = selected;
+        setSelectedDestination(selected);
+      } catch (pickerError) {
+        setOrganizeError("Could not open the backup folder picker: " + String(pickerError));
+        return;
+      }
+    }
     if (!destination) {
       setOrganizeError("Choose a backup destination before organising your photos.");
       return;
