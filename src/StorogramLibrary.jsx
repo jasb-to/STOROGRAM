@@ -134,7 +134,7 @@ function ActionProgress({ progress }) {
   const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
   const total = Number(progress.total) || 0;
   const processed = Number(progress.processed) || 0;
-  const verb = progress.stage === "move_years" ? "Moving into year folders" : progress.stage === "move_selected_to_trip" ? "Creating your trip folder" : "Sending duplicates to Trash";
+  const verb = progress.stage === "organize_backup" ? "Organising every photo into your backup" : progress.stage === "move_years" ? "Moving into year folders" : progress.stage === "move_selected_to_trip" ? "Creating your trip folder" : "Sending duplicates to Trash";
   return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#252B32]/35 p-4 backdrop-blur-sm">
     <div className="w-full max-w-md rounded-[30px] border border-white bg-[#FFFEFC] p-8 text-center shadow-[0_24px_80px_rgba(20,30,40,.22)]">
       <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F0F7EC] text-[#78A875]"><Folder size={26} /></div>
@@ -152,7 +152,7 @@ function ActionSuccess({ result, onClose, onOpenFolder, openingError }) {
   const moved = Number(result.moved) || 0;
   const trashed = Number(result.trashed) || 0;
   const failed = Number(result.failed) || 0;
-  const isMove = result.action_type === "move_years" || result.action_type === "move_selected_to_trip";
+  const isMove = result.action_type === "move_years" || result.action_type === "organize_backup" || result.action_type === "move_selected_to_trip";
   const isTrip = result.action_type === "move_selected_to_trip";
   const isUndo = result.action_type === "undo_sort";
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#252B32]/40 p-4 backdrop-blur-sm">
@@ -197,7 +197,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     (async () => {
       unlistenProgress = await listen("progress_update", (event) => {
         const payload = event.payload ?? {};
-        if (mounted && (payload.stage === "move_years" || payload.stage === "move_selected_to_trip" || payload.stage === "trash_duplicates")) setActionProgress(payload);
+        if (mounted && (payload.stage === "move_years" || payload.stage === "organize_backup" || payload.stage === "move_selected_to_trip" || payload.stage === "trash_duplicates")) setActionProgress(payload);
       });
       unlistenComplete = await listen("action_complete", async (event) => {
         if (!mounted) return;
@@ -337,9 +337,6 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
   const requestAction = () => {
     if (category === "extras") {
       setModal({ action: "trash_duplicates", title: "Move duplicate copies to Trash?", message: "STOROGRAM will send " + duplicateCount.toLocaleString() + " duplicate copies from the reviewed sort plan to your operating system Trash/Recycle Bin. The retained copies and screenshots will not be touched." });
-    } else if (category.startsWith("year:")) {
-      const count = Object.values(workingPlan?.buckets?.years ?? {}).reduce((sum, paths) => sum + (Array.isArray(paths) ? paths.length : 0), 0);
-      setModal({ action: "move_years", title: "Create your year folders?", message: "STOROGRAM will move " + count.toLocaleString() + " photos from the reviewed sort plan into " + years.length + " year folders. Choose an existing destination folder when you confirm." });
     } else if (selectedCount) {
       setModal({ title: "Selection saved for review", message: selectedCount.toLocaleString() + " photos are selected. File actions are available from the year and duplicates categories." });
     }
@@ -421,7 +418,7 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     catch (error) { setOpeningError("Could not open the destination folder: " + String(error)); }
   };
 
-  const actionLabel = category === "extras" ? "Delete Duplicates Safely" : category.startsWith("year:") ? "Move Photos to Year Folders" : selectedCount ? "Review " + selectedCount.toLocaleString() + " Selected Photos" : "Select photos to review";
+  const actionLabel = category === "extras" ? "Delete Duplicates Safely" : selectedCount ? "Review " + selectedCount.toLocaleString() + " Selected Photos" : "Select photos to review";
 
   return (
     <main className="flex h-screen min-h-[620px] flex-col overflow-hidden bg-[#F5F5F7] font-nunito text-[#30343B]">
@@ -468,10 +465,10 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#DDE8D9] bg-white px-3 py-3 text-[11px] font-extrabold text-[#648F62] shadow-sm transition hover:bg-[#F5F9F2] disabled:cursor-not-allowed disabled:opacity-40 sm:px-4">
                   <Folder size={15} /><span>Create Trip Subfolder</span>
                 </button>}
-                <button type="button" onClick={requestAction} disabled={category !== "extras" && !category.startsWith("year:") && !selectedCount}
+                {(category === "extras" || selectedCount > 0) && <button type="button" onClick={requestAction} disabled={category !== "extras" && !selectedCount}
                   className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#78A875] px-4 py-3 text-[11px] font-extrabold text-white shadow-[0_7px_16px_rgba(95,145,91,.2)] transition hover:-translate-y-0.5 hover:bg-[#679765] disabled:cursor-not-allowed disabled:bg-[#B8C8B5] disabled:shadow-none sm:px-5">
                   {category === "extras" ? <Trash2 size={15} /> : <Folder size={15} />}<span>{actionLabel}</span>
-                </button>
+                </button>}
               </div>
             </div>
           </div>
