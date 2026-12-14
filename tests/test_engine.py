@@ -185,6 +185,29 @@ class OrganisedBackupTests(unittest.TestCase):
             self.assertIn(str(backup.resolve()), updated["_library"]["source_roots"])
             self.assertEqual(len(updated["photo_records"]), 4)
 
+    def test_organise_backup_preserves_existing_trip_subfolders(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            backup = root / "backup"
+            trip_dir = backup / "2025" / "Dubai"
+            trip_dir.mkdir(parents=True)
+            photo = trip_dir / "family.jpg"
+            photo.write_bytes(b"trip folder photo")
+            plan_file = root / "library.json"
+            plan = {
+                "source_root": str(backup),
+                "_settings": {"backup_destination": str(backup)},
+                "all_photo_paths": [str(photo)],
+                "photo_records": {str(photo): {"path": str(photo), "year": 2025, "date_source": "exif"}},
+                "buckets": {"years": {"2025": [str(photo)]}, "best_shots": [], "duplicates": [], "screenshots": []},
+            }
+            plan_file.write_text(json.dumps(plan), encoding="utf-8")
+            result = engine.execute_sort_plan(str(plan_file), "organize_backup", str(backup))
+            self.assertTrue(photo.is_file())
+            self.assertFalse((backup / "2025" / "family.jpg").exists())
+            self.assertEqual(result["skipped"], 1)
+            self.assertEqual(result["failed"], 0)
+
     def test_organise_backup_never_overwrites_existing_destination_files(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)
