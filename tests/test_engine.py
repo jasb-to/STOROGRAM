@@ -181,6 +181,8 @@ class OrganisedBackupTests(unittest.TestCase):
             self.assertEqual(updated["buckets"]["screenshots"], [str(expected["screen.jpg"].resolve())])
             self.assertEqual(result["failed"], 0)
             self.assertEqual(result["organised"], 5)
+            self.assertEqual(updated["source_root"], str(backup.resolve()))
+            self.assertIn(str(backup.resolve()), updated["_library"]["source_roots"])
             self.assertEqual(len(updated["photo_records"]), 4)
 
     def test_organise_backup_never_overwrites_existing_destination_files(self):
