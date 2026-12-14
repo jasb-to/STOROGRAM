@@ -77,10 +77,13 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
   const [error, setError] = useState("");
   const [folderName, setFolderName] = useState("");
   const [selectedSource, setSelectedSource] = useState(mode === "rescan" ? initialFolder : "");
-  const [selectedDestination, setSelectedDestination] = useState(defaultBackupDestination);
+  const [selectedDestination, setSelectedDestination] = useState(defaultBackupDestination || (mode === "rescan" ? initialFolder : ""));
   const [planSummary, setPlanSummary] = useState(null);
   const [analysisPlan, setAnalysisPlan] = useState(null);
   const [currentScanTotal, setCurrentScanTotal] = useState(0);
+  const [organizingBackup, setOrganizingBackup] = useState(false);
+  const [organizeError, setOrganizeError] = useState("");
+  const [organizeProgress, setOrganizeProgress] = useState(null);
   const [runKey, setRunKey] = useState(0);
   const sorted = useMemo(() => new Set(sortedIds), [sortedIds]);
   const unsorted = useMemo(() => pendingPhotos.filter((photo) => !sorted.has(photo.id)), [pendingPhotos, sorted]);
@@ -99,6 +102,10 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
         unlistenProgress = await listen("progress_update", (event) => {
           if (!mounted) return;
           const data = event.payload ?? {};
+          if (data.stage === "organize_backup") {
+            setOrganizeProgress(data);
+            return;
+          }
           if (data.type === "progress" || data.type === "start") {
             setPhase("scanning");
             setScan((old) => ({ processed: data.processed ?? 0, total: data.total ?? old.total, percent: data.percent ?? 0, stage: data.stage ?? (data.type === "start" ? "analysing" : old.stage) }));
@@ -198,6 +205,33 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
     }
   }, [mode, initialFolder, selectFolder]);
 
+  const organizeMyBackup = useCallback(async () => {
+    const destination = selectedDestination || defaultBackupDestination || (mode === "rescan" ? initialFolder : "");
+    if (!destination) {
+      setOrganizeError("Choose a backup destination before organising your photos.");
+      return;
+    }
+    setOrganizeError("");
+    setOrganizingBackup(true);
+    setOrganizeProgress({ processed: 0, total: currentScanTotal, percent: 0 });
+    try {
+      const result = await invoke("execute_file_actions", {
+        actionType: "organize_backup", destination, selectedPaths: [], tripName: ""
+      });
+      if (Number(result?.failed) > 0) {
+        const first = result.errors?.[0];
+        setOrganizeError(result.failed + " photo(s) could not be organised. Nothing was silently discarded. " + (first?.path ? first.path + ": " : "") + (first?.reason || "Review the reported file errors and retry."));
+        return;
+      }
+      window.dispatchEvent(new CustomEvent("storogram:open-library"));
+    } catch (actionError) {
+      setOrganizeError("Your backup was not marked complete: " + String(actionError));
+    } finally {
+      setOrganizingBackup(false);
+      setOrganizeProgress(null);
+    }
+  }, [selectedDestination, defaultBackupDestination, mode, initialFolder, currentScanTotal]);
+
   function restartAnimation() {
     setSortedIds([]); setActiveBucket(null); setPhase(pendingPhotos.length ? "sorting" : "idle");
     setRunKey((value) => value + 1);
@@ -256,7 +290,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
                     <div className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-full border border-white bg-white/85 px-3 py-1.5 text-[10px] font-extrabold text-[#858B95] shadow-sm backdrop-blur"><Images size={13} className="text-[#80A97A]" />{phase === "warming" ? "GETTING READY" : phase === "scanning" ? "PHOTO FOLDER" : "UNSORTED PILE"}<span className="rounded-full bg-[#F0F2EF] px-2 py-0.5 text-[#69736A]">{phase === "warming" ? "…" : phase === "scanning" ? scan.total.toLocaleString() : unsorted.length.toLocaleString()}</span></div>
                     {phase === "warming" || phase === "scanning" ? <div className="absolute inset-0 flex flex-col items-center justify-center text-[#8DA58B]"><LoaderCircle size={34} className="animate-spin" /><span className="mt-3 text-xs font-bold text-[#969CA4]">{phase === "warming" ? "Warming up engine… this can take a moment on the first scan." : "Reading your photo details locally…"}</span></div> : unsorted.slice(0, 90).map((photo, index) => <motion.div key={photo.id} layoutId={"memory-" + photo.id} layout initial={reducedMotion ? false : { opacity: 0, scale: .65 }} animate={{ opacity: 1, scale: 1, rotate: photo.tilt }} exit={{ opacity: .95, scale: .76, rotate: 0, y: 100 }} transition={reducedMotion ? { duration: 0 } : spring} className="absolute h-[76px] w-[94px] overflow-hidden rounded-xl border-[3px] border-white bg-white shadow-[0_8px_18px_rgba(40,48,60,.17)] sm:h-[92px] sm:w-[116px] md:h-[104px] md:w-[132px]" style={{ left: photo.left + "%", top: photo.top + "%", zIndex: 100 - index }}><img src={photo.src} alt="" draggable="false" loading="eager" decoding="async" className="h-full w-full select-none object-cover" /></motion.div>)}
                     {phase === "sorting" && <div className="pointer-events-none absolute bottom-4 left-0 right-0 flex justify-center"><span className="rounded-full bg-white/80 px-3 py-1.5 text-[10px] font-bold text-[#969CA4] shadow-sm backdrop-blur">Your original photos are staying safely in place</span></div>}
-                  </motion.div> : <DeclutterCelebration plan={analysisPlan} totalPhotos={currentScanTotal} onOpenLibrary={() => window.dispatchEvent(new CustomEvent("storogram:open-library"))} onReplay={restartAnimation} />}
+                  </motion.div> : <DeclutterCelebration plan={analysisPlan} totalPhotos={currentScanTotal} onOrganizeBackup={organizeMyBackup} organizing={organizingBackup} organizeError={organizeError} onOpenLibrary={() => window.dispatchEvent(new CustomEvent("storogram:open-library"))} onReplay={restartAnimation} />}
                 </AnimatePresence>
               </div>
               <div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-[#454A53]">Everything in its place</h2><p className="mt-0.5 text-[10px] font-semibold text-[#A1A6AE]">Categories are based on the local analysis results</p></div><span className="rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-[#8D949C] shadow-sm">{sortedIds.length.toLocaleString()} sorted</span></div>
