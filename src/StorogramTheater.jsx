@@ -236,8 +236,10 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
         actionType: "organize_backup", destination, selectedPaths: [], tripName: ""
       });
       if (Number(result?.failed) > 0) {
-        const first = result.errors?.[0];
-        setOrganizeError(result.failed + " photo(s) could not be organised. Nothing was silently discarded. " + (first?.path ? first.path + ": " : "") + (first?.reason || "Review the reported file errors and retry."));
+        const failures = Array.isArray(result.errors) ? result.errors : [];
+        const details = failures.slice(0, 20).map((item) => (item.path || "Unknown file") + ": " + (item.reason || "Could not organise")).join("\n");
+        const remaining = failures.length > 20 ? "\n…plus " + (failures.length - 20) + " more. The complete list is saved in the library index." : "";
+        setOrganizeError(result.failed + " photo(s) could not be organised. They remain listed for retry; no file was silently discarded.\n" + details + remaining);
         return;
       }
       window.dispatchEvent(new CustomEvent("storogram:open-library"));
