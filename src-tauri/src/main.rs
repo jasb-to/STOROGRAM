@@ -317,7 +317,7 @@ fn run_file_actions(
             object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
         }
     }
-    if action_type == "move_years" || action_type == "organize_backup" {
+    if action_type == "move_years" {
         if let Some(moved) = summary.get("moved").and_then(Value::as_u64) {
             summary["undo_available"] = Value::Bool(moved > 0);
         }
