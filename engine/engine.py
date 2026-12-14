@@ -507,6 +507,12 @@ def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) ->
     destination = Path(destination_value).expanduser().resolve(strict=True)
     if not destination.is_dir():
         raise ValueError("Choose an existing backup destination folder.")
+    source_root_value = plan.get("source_root")
+    if isinstance(source_root_value, str) and source_root_value:
+        source_root = Path(source_root_value).expanduser().resolve(strict=True)
+        saved_backup = (plan.get("_settings") or {}).get("backup_destination")
+        if destination == source_root and not saved_backup:
+            raise ValueError("For safety, choose a separate backup destination. STOROGRAM will never organise files in the original source folder.")
 
     records = plan.get("photo_records") if isinstance(plan.get("photo_records"), dict) else {}
     buckets = plan.get("buckets") if isinstance(plan.get("buckets"), dict) else {}
