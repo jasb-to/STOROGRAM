@@ -20,6 +20,7 @@ export default function DeclutterCelebration({ plan, totalPhotos, onOpenLibrary,
     <div className="relative mb-5 flex h-20 w-20 items-center justify-center rounded-[28px] bg-[#F0F7EC] text-[#78A875]"><Sparkles size={37}/><span className="absolute -right-1 -top-1 text-[#E7B84D]">✦</span></div>
     <h2 className="text-3xl font-black tracking-[-1px] text-[#343943] sm:text-4xl">Beautifully done.</h2>
     <p className="mt-2 text-sm font-semibold text-[#969CA4]">Your memories are ready to explore.</p>
+    <p className="mt-2 max-w-xl text-xs font-semibold leading-5 text-[#929B90]">Organise the safe copy into year folders, with separate folders for Unknown Date, Duplicates and Screenshots. Your original photo folder stays untouched.</p>
     <div className="mt-8 grid w-full grid-cols-1 gap-3 text-left sm:grid-cols-3">
       <div className="rounded-2xl bg-[#F6F8F4] p-4"><Camera size={18} className="text-[#78A875]"/><div className="mt-3 text-2xl font-black tabular-nums text-[#424A43]">{photos.toLocaleString()}</div><div className="mt-1 text-[10px] font-extrabold text-[#8D978C]">PHOTOS DISCOVERED</div></div>
       <div className="rounded-2xl bg-[#F7F5F1] p-4"><Copy size={18} className="text-[#B28D62]"/><div className="mt-3 text-2xl font-black tabular-nums text-[#424A43]">{groups.toLocaleString()}</div><div className="mt-1 text-[10px] font-extrabold text-[#8D978C]">DUPLICATE GROUPS FOUND</div><div className="mt-1 text-[10px] font-semibold text-[#A19A8D]">{formatBytes(duplicateBytes)} in extra copies identified — not reclaimed</div></div>
