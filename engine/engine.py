@@ -1043,8 +1043,9 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
     if isinstance(years, dict):
         for paths in years.values():
             if isinstance(paths, list): all_paths.update(p for p in paths if isinstance(p, str))
-    for key in ("best_shots", "duplicates", "screenshots"):
+    for key in ("best_shots", "duplicates", "screenshots", "unknown_date"):
         if isinstance(buckets.get(key), list): all_paths.update(p for p in buckets[key] if isinstance(p, str))
+    if isinstance(plan.get("all_photo_paths"), list): all_paths.update(p for p in plan["all_photo_paths"] if isinstance(p, str))
     records = plan.get("photo_records", {}) if isinstance(plan.get("photo_records"), dict) else {}
     missing = [path for path in all_paths if not Path(path).is_file()]
     if not missing:
@@ -1087,9 +1088,16 @@ def relink_library_paths(plan_path: str, search_root_value: str) -> dict:
     if mapping:
         for year, paths in list(years.items()) if isinstance(years, dict) else []:
             years[year] = list(dict.fromkeys(mapping.get(path, path) for path in paths))
-        for key in ("best_shots", "duplicates", "screenshots"):
+        for key in ("best_shots", "duplicates", "screenshots", "unknown_date"):
             if isinstance(buckets.get(key), list):
                 buckets[key] = list(dict.fromkeys(mapping.get(path, path) for path in buckets[key]))
+        if isinstance(plan.get("all_photo_paths"), list):
+            plan["all_photo_paths"] = list(dict.fromkeys(mapping.get(path, path) for path in plan["all_photo_paths"]))
+        for error_key in ("errors", "backup_organize_errors"):
+            if isinstance(plan.get(error_key), list):
+                for item in plan[error_key]:
+                    if isinstance(item, dict) and isinstance(item.get("path"), str):
+                        item["path"] = mapping.get(item["path"], item["path"])
         updated_records = {}
         for old_path, record in records.items():
             new_path = mapping.get(old_path, old_path)
