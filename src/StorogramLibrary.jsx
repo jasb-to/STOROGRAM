@@ -13,11 +13,12 @@ function buildLibraryPhotos(photos = [], plan = {}) {
   const add = (paths, membership, year = null) => {
     (Array.isArray(paths) ? paths : []).forEach((path) => {
       if (typeof path !== "string" || !path) return;
-      const photo = byPath.get(path) ?? { id: path, path, src: convertFileSrc(path), year: null, isBestShot: false, isScreenshot: false, isDuplicate: false };
+      const photo = byPath.get(path) ?? { id: path, path, src: convertFileSrc(path), year: null, isBestShot: false, isScreenshot: false, isDuplicate: false, isUnknownDate: false };
       if (year) photo.year = year;
       if (membership === "best") photo.isBestShot = true;
       if (membership === "screenshots") photo.isScreenshot = true;
       if (membership === "duplicates") photo.isDuplicate = true;
+      if (membership === "unknown_date") photo.isUnknownDate = true;
       byPath.set(path, photo);
     });
   };
@@ -25,6 +26,7 @@ function buildLibraryPhotos(photos = [], plan = {}) {
   add(plan?.buckets?.best_shots, "best");
   add(plan?.buckets?.screenshots, "screenshots");
   add(plan?.buckets?.duplicates, "duplicates");
+  add(plan?.buckets?.unknown_date, "unknown_date");
   photos.forEach((photo) => {
     if (!photo?.path) return;
     const existing = byPath.get(photo.path) ?? { id: photo.path, path: photo.path, src: photo.src || convertFileSrc(photo.path), year: photo.year ?? null, isBestShot: false, isScreenshot: false, isDuplicate: false };
@@ -32,6 +34,7 @@ function buildLibraryPhotos(photos = [], plan = {}) {
     if (photo.bucket === "best") existing.isBestShot = true;
     if (photo.bucket === "screenshots") existing.isScreenshot = true;
     if (photo.bucket === "duplicates") existing.isDuplicate = true;
+    if (photo.bucket === "unknown_date") existing.isUnknownDate = true;
     byPath.set(photo.path, existing);
   });
   return Array.from(byPath.values()).map((photo, index) => ({ ...photo, src: photo.src || convertFileSrc(photo.path), order: index }));
@@ -297,12 +300,14 @@ export default function StorogramLibrary({ photos = [], plan = {}, onBack, onPla
     { id: "all", label: "All Sorted Photos", Icon: Images },
     { id: "best", label: "Best Shots", Icon: Star },
     ...years.map((year) => ({ id: "year:" + year, label: year, Icon: Folder })),
+    { id: "unknown_date", label: "Unknown Date", Icon: Folder },
     { id: "extras", label: "Screenshots & Dupes", Icon: Trash2 }
   ], [years]);
 
   const visiblePhotos = useMemo(() => {
     if (category === "best") return libraryPhotos.filter((photo) => photo.isBestShot);
     if (category === "extras") return libraryPhotos.filter((photo) => photo.isScreenshot || photo.isDuplicate);
+    if (category === "unknown_date") return libraryPhotos.filter((photo) => photo.isUnknownDate);
     if (category.startsWith("year:")) return libraryPhotos.filter((photo) => photo.year === category.slice(5));
     return libraryPhotos;
   }, [category, libraryPhotos]);
