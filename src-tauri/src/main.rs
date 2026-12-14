@@ -84,12 +84,15 @@ fn collect_photo_paths(plan: &Value) -> Vec<PathBuf> {
         }
     }
 
-    for key in ["best_shots", "duplicates", "screenshots"] {
+    for key in ["best_shots", "duplicates", "screenshots", "unknown_date"] {
         if let Some(files) = buckets.get(key).and_then(Value::as_array) {
             paths.extend(files.iter().filter_map(Value::as_str).map(PathBuf::from));
         }
     }
 
+    if let Some(all) = plan.get("all_photo_paths").and_then(Value::as_array) {
+        paths.extend(all.iter().filter_map(Value::as_str).map(PathBuf::from));
+    }
     paths.sort();
     paths.dedup();
     paths
@@ -209,7 +212,7 @@ fn run_file_actions(
     selected_paths: Vec<String>,
     trip_name: String,
 ) -> Result<Value, String> {
-    if action_type != "move_years" && action_type != "trash_duplicates" && action_type != "move_selected_to_trip" {
+    if action_type != "move_years" && action_type != "organize_backup" && action_type != "trash_duplicates" && action_type != "move_selected_to_trip" {
         return Err("Unsupported file action.".into());
     }
 
@@ -220,7 +223,7 @@ fn run_file_actions(
         return Err("Your saved photo library could not be found. Please rescan the library before trying this action.".into());
     }
 
-    let destination_path = if action_type == "move_years" {
+    let destination_path = if action_type == "move_years" || action_type == "organize_backup" {
         let path = PathBuf::from(destination.trim()).canonicalize()
             .map_err(|e| format!("Could not open the selected destination folder: {e}"))?;
         if !path.is_dir() {
@@ -237,7 +240,7 @@ fn run_file_actions(
         .arg("--plan").arg(&plan)
         .arg("--undo-log").arg(&undo_log)
         .arg("--progress-every").arg("10");
-    if action_type == "move_years" {
+    if action_type == "move_years" || action_type == "organize_backup" {
         command.arg("--destination").arg(&destination_path);
     } else if action_type == "move_selected_to_trip" {
         command.arg("--trip-name").arg(&trip_name);
@@ -310,11 +313,11 @@ fn run_file_actions(
     }
     if let Some(object) = summary.as_object_mut() {
         object.insert("action_type".into(), Value::String(action_type.clone()));
-        if action_type == "move_years" {
+        if action_type == "move_years" || action_type == "organize_backup" {
             object.insert("destination".into(), Value::String(destination_path.to_string_lossy().to_string()));
         }
     }
-    if action_type == "move_years" {
+    if action_type == "move_years" || action_type == "organize_backup" {
         if let Some(moved) = summary.get("moved").and_then(Value::as_u64) {
             summary["undo_available"] = Value::Bool(moved > 0);
         }
@@ -448,7 +451,7 @@ fn path_list(plan: &Value) -> Vec<String> {
             paths.extend(list.iter().filter_map(Value::as_str).map(str::to_owned));
         }
     }
-    for key in ["best_shots", "duplicates", "screenshots"] {
+    for key in ["best_shots", "duplicates", "screenshots", "unknown_date"] {
         if let Some(list) = plan.pointer(&format!("/buckets/{key}")).and_then(Value::as_array) {
             paths.extend(list.iter().filter_map(Value::as_str).map(str::to_owned));
         }
@@ -489,7 +492,7 @@ fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
     }
     let mut buckets = serde_json::Map::new();
     buckets.insert("years".into(), Value::Object(years));
-    for key in ["best_shots", "duplicates", "screenshots"] {
+    for key in ["best_shots", "duplicates", "screenshots", "unknown_date"] {
         let mut seen = std::collections::HashSet::new();
         let mut values = Vec::new();
         for source in [&old_buckets, &new_buckets] {
@@ -515,6 +518,20 @@ fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
     if let Some(root) = incoming.get("source_root").and_then(Value::as_str) {
         if !roots.iter().any(|v| v.as_str() == Some(root)) { roots.push(Value::String(root.to_owned())); }
     }
+    let mut all_photo_paths = std::collections::HashSet::new();
+    for source in [&merged, &incoming] {
+        if let Some(paths) = source.get("all_photo_paths").and_then(Value::as_array) {
+            for path in paths.iter().filter_map(Value::as_str) { all_photo_paths.insert(path.to_owned()); }
+        }
+    }
+    let mut errors = merged.get("errors").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(new_errors) = incoming.get("errors").and_then(Value::as_array) {
+        for error in new_errors {
+            if !errors.iter().any(|existing| existing.get("path") == error.get("path")) {
+                errors.push(error.clone());
+            }
+        }
+    }
     let mut photo_records = merged.get("photo_records").and_then(Value::as_object).cloned().unwrap_or_default();
     if let Some(records) = incoming.get("photo_records").and_then(Value::as_object) {
         for (path, record) in records { photo_records.insert(path.clone(), record.clone()); }
@@ -526,6 +543,8 @@ fn merge_library(existing: Option<Value>, incoming: Value) -> Value {
             }
         }
         object.insert("photo_records".into(), Value::Object(photo_records));
+        object.insert("all_photo_paths".into(), Value::Array(all_photo_paths.into_iter().map(Value::String).collect()));
+        object.insert("errors".into(), Value::Array(errors));
         object.insert("buckets".into(), Value::Object(buckets));
         object.insert("_settings".into(), Value::Object(settings));
         object.insert("_library".into(), serde_json::json!({
