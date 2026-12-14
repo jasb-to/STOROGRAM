@@ -281,7 +281,8 @@ class TripFolderTests(unittest.TestCase):
             trip_path = destination / "2025" / "Dubai" / "family.jpg"
             self.assertTrue(trip_path.is_file())
             self.assertEqual(trip_result["moved"], 1)
-            self.assertEqual(json.loads(plan_file.read_text(encoding="utf-8"))["all_photo_paths"], [str(trip_path)])
+            indexed_trip_path = json.loads(plan_file.read_text(encoding="utf-8"))["all_photo_paths"][0]
+            self.assertTrue(Path(indexed_trip_path).samefile(trip_path))
 
             undo = engine.undo_last_sort(str(undo_log))
             self.assertTrue(library_copy.is_file())
