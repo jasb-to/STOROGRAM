@@ -425,9 +425,13 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
         if photo.is_screenshot and str(photo.path) not in duplicate_ids
     ]
 
+    unknown_date = [
+        str(photo.path) for photo in analysed
+        if str(photo.path) not in duplicate_ids and not photo.is_screenshot and photo.date_source == "unknown"
+    ]
     eligible_for_years = [
         photo for photo in analysed
-        if str(photo.path) not in duplicate_ids and not photo.is_screenshot
+        if str(photo.path) not in duplicate_ids and not photo.is_screenshot and photo.date_source != "unknown"
     ]
     years: Dict[str, List[str]] = defaultdict(list)
     for photo in sorted(eligible_for_years, key=lambda p: (p.captured_at, str(p.path).casefold())):
@@ -476,6 +480,7 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
             "best_shots": best_shot_paths,
             "duplicates": sorted(duplicate_paths, key=str.casefold),
             "screenshots": sorted(screenshots, key=str.casefold),
+            "unknown_date": sorted(unknown_date, key=str.casefold),
         },
         "duplicate_groups": len(duplicate_groups),
         "analysis": {
