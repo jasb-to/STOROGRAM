@@ -456,6 +456,9 @@ fn path_list(plan: &Value) -> Vec<String> {
             paths.extend(list.iter().filter_map(Value::as_str).map(str::to_owned));
         }
     }
+    if let Some(all) = plan.get("all_photo_paths").and_then(Value::as_array) {
+        paths.extend(all.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
     paths.sort();
     paths.dedup();
     paths
