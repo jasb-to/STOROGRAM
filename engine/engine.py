@@ -775,9 +775,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
                 return path_mapping.get(key, raw_path)
             for year, paths in list(years.items()):
                 years[year] = [mapped_path(path) for path in paths]
-            for key in ("best_shots", "duplicates", "screenshots"):
+            for key in ("best_shots", "duplicates", "screenshots", "unknown_date"):
                 if isinstance(buckets.get(key), list):
                     buckets[key] = [mapped_path(path) for path in buckets[key]]
+            if isinstance(plan.get("all_photo_paths"), list):
+                plan["all_photo_paths"] = [mapped_path(path) for path in plan["all_photo_paths"]]
             records = plan.get("photo_records", {})
             if isinstance(records, dict):
                 remapped_records = {}
@@ -934,9 +936,11 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
             years[destination_year] = list(dict.fromkeys(
                 years[destination_year] + [item["destination"] for item in moved_files]
             ))
-            for key in ("best_shots", "duplicates", "screenshots"):
+            for key in ("best_shots", "duplicates", "screenshots", "unknown_date"):
                 if isinstance(buckets.get(key), list):
                     buckets[key] = [trip_mapped_path(path) for path in buckets[key]]
+            if isinstance(plan.get("all_photo_paths"), list):
+                plan["all_photo_paths"] = [trip_mapped_path(path) for path in plan["all_photo_paths"]]
             if isinstance(records, dict):
                 remapped_records = {}
                 for old_path, record in records.items():
@@ -1009,6 +1013,8 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
         if isinstance(records, dict):
             for path in removed:
                 records.pop(path, None)
+        if isinstance(plan.get("all_photo_paths"), list):
+            plan["all_photo_paths"] = [path for path in plan["all_photo_paths"] if path not in removed]
         stats = plan.setdefault("duplicate_stats", {})
         stats["trashed_count"] = int(stats.get("trashed_count", 0) or 0) + trashed
         stats["trashed_bytes"] = int(stats.get("trashed_bytes", 0) or 0) + trashed_bytes
