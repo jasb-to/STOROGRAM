@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 
 const definitions = [
   { id: "year", title: "Your Photo Years", subtitle: "Memories by capture date", Icon: FolderHeart, tone: "blue" },
+  { id: "unknown_date", title: "Unknown Date", subtitle: "Photos without a reliable date", Icon: FolderOpen, tone: "grey" },
   { id: "best", title: "Best Shots", subtitle: "Standout burst moments", Icon: Star, tone: "yellow" },
   { id: "screenshots", title: "Screenshots", subtitle: "Screen captures found", Icon: ImageIcon, tone: "green" },
   { id: "duplicates", title: "Duplicates", subtitle: "Similar photos to review", Icon: Trash2, tone: "grey" }
@@ -15,7 +16,7 @@ const definitions = [
 const spring = { type: "spring", stiffness: 100, damping: 17, mass: 0.85 };
 const BATCH_SIZE = 8;
 const BATCH_INTERVAL_MS = 80;
-const priority = { year: 1, best: 2, screenshots: 3, duplicates: 4 };
+const priority = { year: 1, best: 2, unknown_date: 2, screenshots: 3, duplicates: 4 };
 
 function makePhotoList(plan) {
   const buckets = plan?.buckets ?? {};
@@ -31,6 +32,7 @@ function makePhotoList(plan) {
   add(buckets.best_shots, "best");
   add(buckets.screenshots, "screenshots");
   add(buckets.duplicates, "duplicates");
+  add(buckets.unknown_date, "unknown_date");
   return Array.from(byPath.values()).map((photo, index) => ({
     ...photo, id: photo.path, src: convertFileSrc(photo.path),
     tilt: ((index * 17) % 13) - 6, left: 6 + ((index * 29) % 84), top: 12 + ((index * 19) % 66)
@@ -309,7 +311,7 @@ export default function StorogramTheater({ mode = "import", initialFolder = "", 
                 </AnimatePresence>
               </div>
               <div className="mb-3 flex items-center justify-between"><div><h2 className="text-sm font-black text-[#454A53]">Everything in its place</h2><p className="mt-0.5 text-[10px] font-semibold text-[#A1A6AE]">Categories are based on the local analysis results</p></div><span className="rounded-full bg-white px-3 py-1 text-[10px] font-extrabold text-[#8D949C] shadow-sm">{sortedIds.length.toLocaleString()} sorted</span></div>
-              <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-4">{definitions.map((definition) => <Tray key={definition.id} definition={definition.id === "year" ? yearDefinition : definition} items={bucketItems[definition.id]} active={activeBucket === definition.id && phase === "sorting"} reducedMotion={reducedMotion} />)}</div>
+              <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-5">{definitions.map((definition) => <Tray key={definition.id} definition={definition.id === "year" ? yearDefinition : definition} items={bucketItems[definition.id]} active={activeBucket === definition.id && phase === "sorting"} reducedMotion={reducedMotion} />)}</div>
             </LayoutGroup>
           </>}
           {phase === "idle" && <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-4">{definitions.map((definition) => <Tray key={definition.id} definition={definition} items={[]} active={false} reducedMotion={reducedMotion} />)}</div>}
