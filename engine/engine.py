@@ -617,6 +617,12 @@ def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) ->
         for item in plan["errors"]:
             if isinstance(item, dict) and isinstance(item.get("path"), str):
                 item["path"] = mapped(item["path"])
+    plan["source_root"] = str(destination)
+    library_meta = plan.get("_library") if isinstance(plan.get("_library"), dict) else {}
+    source_roots = list(library_meta.get("source_roots", [])) if isinstance(library_meta.get("source_roots"), list) else []
+    if str(destination) not in source_roots:
+        source_roots.append(str(destination))
+    plan["_library"] = {**library_meta, "source_roots": source_roots}
     plan["_settings"] = {**(plan.get("_settings") or {}), "backup_destination": str(destination)}
     plan["backup_organize_errors"] = errors
     atomic_write_json(plan_file, plan)
