@@ -457,6 +457,8 @@ def build_sort_plan(root: Path, output: Path, phash_distance: int, progress_ever
     return {
         "source_root": str(root.resolve()),
         "photo_records": photo_records,
+        # Every discovered image is retained, including files analysis cannot decode.
+        "all_photo_paths": [str(path) for path in paths],
         "duplicate_stats": {
             "groups_identified": len(duplicate_groups),
             "extra_copies_identified": len(duplicate_paths),
@@ -500,9 +502,121 @@ def collision_safe_path(directory: Path, source: Path) -> Path:
         index += 1
 
 
+def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) -> dict:
+    """Organise every discovered image into exclusive folders without touching originals."""
+    destination = Path(destination_value).expanduser().resolve(strict=True)
+    if not destination.is_dir():
+        raise ValueError("Choose an existing backup destination folder.")
+
+    records = plan.get("photo_records") if isinstance(plan.get("photo_records"), dict) else {}
+    buckets = plan.get("buckets") if isinstance(plan.get("buckets"), dict) else {}
+    duplicate_paths = set(buckets.get("duplicates") or [])
+    screenshot_paths = set(buckets.get("screenshots") or [])
+    paths = plan.get("all_photo_paths")
+    if not isinstance(paths, list):
+        paths = list(records)
+        for key in ("duplicates", "screenshots", "unknown_date", "best_shots"):
+            paths.extend(buckets.get(key) if isinstance(buckets.get(key), list) else [])
+        for year_paths in (buckets.get("years") or {}).values():
+            if isinstance(year_paths, list):
+                paths.extend(year_paths)
+    paths = list(dict.fromkeys(path for path in paths if isinstance(path, str) and path))
+
+    emit({"type": "start", "stage": "organize_backup", "total": len(paths)})
+    mapping, moved_files, errors = {}, [], []
+    copied = moved = skipped = failed = 0
+    categories = {}
+
+    for index, raw_path in enumerate(paths, start=1):
+        try:
+            source = Path(raw_path).expanduser().resolve(strict=True)
+            if not source.is_file():
+                raise ValueError("Photo is not a regular file.")
+            record = records.get(raw_path, {})
+            if raw_path in duplicate_paths:
+                category = "Duplicates"
+            elif raw_path in screenshot_paths or bool(record.get("is_screenshot")):
+                category = "Screenshots"
+            elif record.get("date_source") == "unknown" or not record.get("year"):
+                category = "Unknown Date"
+            else:
+                year = str(record.get("year"))
+                category = year if len(year) == 4 and year.isdigit() else "Unknown Date"
+
+            target_dir = destination / category
+            if target_dir.is_symlink():
+                raise ValueError("A destination category folder is a symbolic link.")
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if source.parent == target_dir.resolve():
+                mapping[raw_path] = str(source)
+                categories[raw_path] = category
+                skipped += 1
+            else:
+                target = collision_safe_path(target_dir, source)
+                if source.is_relative_to(destination):
+                    shutil.move(str(source), str(target))
+                    moved += 1
+                    operation = "moved"
+                else:
+                    shutil.copy2(source, target)
+                    copied += 1
+                    operation = "copied"
+                mapping[raw_path] = str(target)
+                categories[raw_path] = category
+                moved_files.append({"source": str(source), "destination": str(target),
+                                    "category": category, "operation": operation})
+        except Exception as exc:
+            failed += 1
+            if len(errors) < 500:
+                errors.append({"path": raw_path, "reason": str(exc)[:300]})
+        if index % 10 == 0 or index == len(paths):
+            emit({"type": "progress", "stage": "organize_backup", "processed": index,
+                  "total": len(paths), "copied": copied, "moved": moved,
+                  "skipped": skipped, "failed": failed,
+                  "percent": round(index / len(paths) * 100, 2) if paths else 100})
+
+    def mapped(value):
+        return mapping.get(value, value) if isinstance(value, str) else value
+
+    years, duplicates, screenshots, unknown_date = defaultdict(list), [], [], []
+    for old_path in paths:
+        new_path = mapped(old_path)
+        category = categories.get(old_path)
+        if category == "Duplicates":
+            duplicates.append(new_path)
+        elif category == "Screenshots":
+            screenshots.append(new_path)
+        elif category == "Unknown Date":
+            unknown_date.append(new_path)
+        elif category:
+            years[category].append(new_path)
+
+    buckets["years"] = dict(sorted(years.items()))
+    buckets["duplicates"] = duplicates
+    buckets["screenshots"] = screenshots
+    buckets["unknown_date"] = unknown_date
+    buckets["best_shots"] = [mapped(path) for path in buckets.get("best_shots", []) if isinstance(path, str)]
+    plan["all_photo_paths"] = [mapped(path) for path in paths]
+    plan["photo_records"] = {mapped(path): {**record, "path": mapped(path)}
+                             for path, record in records.items()}
+    if isinstance(plan.get("errors"), list):
+        for item in plan["errors"]:
+            if isinstance(item, dict) and isinstance(item.get("path"), str):
+                item["path"] = mapped(item["path"])
+    plan["_settings"] = {**(plan.get("_settings") or {}), "backup_destination": str(destination)}
+    atomic_write_json(plan_file, plan)
+
+    summary = {"type": "complete", "action_type": "organize_backup", "stage": "organize_backup",
+               "destination": str(destination), "total": len(paths), "copied": copied,
+               "moved": moved, "skipped": skipped, "failed": failed,
+               "moved_files": moved_files, "errors": errors, "organised": len(mapping)}
+    emit(summary)
+    return summary
+
+
 def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: str, undo_log_path: Optional[str] = None, selected_paths: Optional[Sequence[str]] = None, trip_name: str = "") -> dict:
     """Execute only paths explicitly listed in a previously reviewed sort plan."""
-    if action_type not in {"move_years", "trash_duplicates", "move_selected_to_trip"}:
+    if action_type not in {"move_years", "organize_backup", "trash_duplicates", "move_selected_to_trip"}:
         raise ValueError(f"Unsupported action type: {action_type}")
 
     plan_file = Path(plan_path).expanduser().resolve(strict=True)
@@ -521,6 +635,9 @@ def execute_sort_plan(plan_path: str, action_type: str, destination_base_dir: st
     buckets = plan.get("buckets")
     if not isinstance(buckets, dict):
         raise ValueError("Sort plan is missing its buckets object.")
+
+    if action_type == "organize_backup":
+        return organize_backup_plan(plan_file, plan, destination_base_dir)
 
     if action_type == "move_years":
         years = buckets.get("years")
@@ -1114,7 +1231,7 @@ def undo_last_sort(undo_log_path: str) -> dict:
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyse a local photo folder and create sort_plan.json.")
     parser.add_argument("folder", nargs="?", help="Folder to scan recursively")
-    parser.add_argument("--action", choices=["move_years", "trash_duplicates", "move_selected_to_trip"], help="Execute a reviewed sort plan")
+    parser.add_argument("--action", choices=["move_years", "organize_backup", "trash_duplicates", "move_selected_to_trip"], help="Execute a reviewed sort plan")
     parser.add_argument("--undo-last-sort", action="store_true", help="Undo the most recent year-folder move")
     parser.add_argument("--undo-log", help="App-data undo_log.json path")
     parser.add_argument("--copy-source", help="Copy supported photos from this source folder into --destination before analysis")
