@@ -27,7 +27,7 @@ export default function DeclutterCelebration({ plan, totalPhotos, onOpenLibrary,
     </div>
     {onOrganizeBackup && <button type="button" disabled={organizing} onClick={onOrganizeBackup} className="mt-8 inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#78A875] px-6 py-4 text-sm font-extrabold text-white shadow-[0_12px_24px_rgba(95,145,91,.2)] transition hover:-translate-y-0.5 hover:bg-[#679765] disabled:cursor-wait disabled:opacity-70">{organizing ? "Organising every photo…" : "Organise my backup"} <ArrowRight size={18}/></button>}
     {organizeError && <p role="alert" className="mt-3 w-full rounded-xl bg-[#FFF1ED] px-4 py-3 text-xs font-bold leading-5 text-[#B56E61]">{organizeError}</p>}
-    <button type="button" onClick={onOpenLibrary} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#E7EAE5] bg-white px-6 py-3 text-xs font-extrabold text-[#7F8A7C] transition hover:bg-[#F8FAF6]">View Library <ArrowRight size={16}/></button>
+    <button type="button" disabled={organizing} onClick={onOpenLibrary} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#E7EAE5] bg-white px-6 py-3 text-xs font-extrabold text-[#7F8A7C] transition hover:bg-[#F8FAF6]">View Library <ArrowRight size={16}/></button>
     <button type="button" onClick={onReplay} className="mt-4 text-xs font-bold text-[#9AA0A8] transition hover:text-[#648F62]">Replay the sorting preview</button>
   </motion.div>;
 }
