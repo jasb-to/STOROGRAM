@@ -535,7 +535,10 @@ def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) ->
 
     for index, raw_path in enumerate(paths, start=1):
         try:
-            source = Path(raw_path).expanduser().resolve(strict=True)
+            unresolved_source = Path(raw_path).expanduser()
+            if unresolved_source.is_symlink():
+                raise ValueError("Symbolic-link sources are not organised.")
+            source = unresolved_source.resolve(strict=True)
             if not source.is_file():
                 raise ValueError("Photo is not a regular file.")
             record = records.get(raw_path, {})
