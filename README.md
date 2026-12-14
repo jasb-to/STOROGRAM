@@ -1,10 +1,10 @@
 # STOROGRAM
 
-A warm, privacy-first desktop photo organizer built with React, Vite, Tailwind CSS, Framer Motion, Tauri v2 and a local Python analysis engine.
+A warm, privacy-first desktop photo organiser built with React, Vite, Tailwind CSS, Framer Motion, Tauri v2 and a local Python analysis engine.
 
 ## Desktop development setup
 
-Install the platform prerequisites for Tauri v2, Node.js, Rust, and Python 3. Then:
+Install the platform prerequisites for Tauri v2, Node.js, Rust and Python 3. Then:
 
 ```bash
 npm install
@@ -16,26 +16,36 @@ npm run tauri dev
 
 On Windows, activate the environment with `.venv\\Scripts\\activate`. If Python is not available as `python3` (or `python` on Windows), set `STOROGRAM_PYTHON` to the interpreter path before launching Tauri.
 
-The desktop app opens native folder pickers for a source photo folder and a backup destination. The Python engine copies supported photo formats into the backup destination without modifying the source, then analyses the backup. Incremental copies preserve relative folders, skip byte-identical existing files, and add a numbered filename rather than overwrite a different file. The Rust bridge saves the merged catalogue to `library.json` in Tauri AppData and restores it on launch. The frontend uses Tauri's `convertFileSrc` and a per-library asset-protocol allowlist to display only image paths present in the saved catalogue.
+## How the library works
 
-## Current integration boundary
+- Choose the folder containing the photos you want to organise, then choose a separate destination for the library copy.
+- The engine copies supported image files into the destination and analyses those copies. It does not modify source photos during import.
+- Incremental copies preserve relative folders, skip byte-identical existing files, and use a numbered filename rather than overwriting a different file.
+- The Rust bridge saves the catalogue to `library.json` in Tauri AppData and restores it when the app launches.
+- The frontend uses Tauri's asset protocol to display image paths recorded in the saved catalogue.
+- The engine classifies photos by capture year, standout/best shots, screenshots and possible duplicates. It does not use face recognition or populate a people category.
+- Manual Trip Folders can group selected library photos under the year most common among the selection. File-moving actions require confirmation and are recorded for undo.
+- Confirmed duplicate cleanup sends selected duplicate copies to the operating system Trash/Recycle Bin. There is no permanent-delete operation.
 
-- The Rust bridge currently invokes the system Python interpreter with `std::process::Command`. This is a development integration, not yet a packaged sidecar.
-- The Python environment must have `engine/requirements.txt` installed, including send2trash. HEIC/HEIF support is optional via pillow-heif.
-- The Python engine currently classifies photos by capture year, best burst shot, screenshots, and duplicates. It does not yet perform face recognition or populate a people category.
-- The Sorting Theater is a visual preview and does not change files. Confirmed library actions move year-bucket photos to a selected destination or move identified duplicate copies to OS Trash; no permanent-delete operation is provided.
-- Phase 6 adds a persistent home screen and local `library.json` catalogue. Returning from the library no longer discards the scan; the catalogue is loaded again when STOROGRAM launches. New scans merge bucket memberships by absolute file path. The saved backup destination is available in Settings.
-- Folder import currently copies supported image files (`.jpg`, `.jpeg`, `.png`, `.heic`, `.heif`) only. Videos, direct iPhone/Android USB access, and automatic device detection are not included in this phase.
-- Phase 5 file actions remain confirmation-based: year buckets can be moved into a user-selected destination, and duplicate copies are sent to the operating system Trash/Recycle Bin with send2trash. After successful actions, the updated plan is written back to `library.json`; there is no permanent-delete operation.
+## Phone photos
 
-## Build
+STOROGRAM v1 does not import directly over USB from iPhone or Android. First copy photos to a folder on the computer using the appropriate phone workflow (Image Capture or Photos on Mac; Apple Devices/Photos on Windows; USB File Transfer on Android; an MTP transfer app on Mac for Android). Then select that folder in STOROGRAM. DCIM may not contain photos saved by every app.
+
+## Supported media
+
+Folder import currently supports image files with these extensions: `.jpg`, `.jpeg`, `.png`, `.heic` and `.heif`. Video import is not included in v1. HEIC/HEIF support is packaged with the standalone engine via `pillow-heif`.
+
+## Build and packaging
 
 ```bash
+npm run build
 npm run tauri build
 ```
 
-A production release still needs a bundled Python runtime/sidecar, engine resource packaging, and platform-specific validation. The current Vite/React frontend can also be built independently with `npm run build`.
+The desktop CI workflow builds a standalone Python engine with PyInstaller, stages it as a Tauri resource, and builds native installers on macOS and Windows. The packaged application uses that bundled engine; the system-Python bridge is retained for development only. CI regression tests, engine smoke tests and installer builds run separately on both operating systems.
+
+A successful CI build is not a substitute for installing and testing each installer on a real Mac and Windows PC.
 
 ## Privacy
 
-Photo analysis runs locally and source photos are never modified by the engine. The current HTML shell still loads Nunito from Google Fonts; bundle the font locally before describing the entire application as fully offline.
+Photo analysis runs locally. Import creates a separate library copy and leaves source photos untouched. The marketing website currently loads Nunito from Google Fonts; do not describe the website as fully self-contained or fully offline until that font is bundled locally.

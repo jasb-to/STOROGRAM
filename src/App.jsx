@@ -20,10 +20,16 @@ export default function App() {
       if (mounted) setBusy(false);
     });
 
-    const openLibrary = (event) => {
-      const detail = event.detail ?? {};
-      if (detail.plan) setLibrary(detail.plan);
-      setView("library");
+    const openLibrary = async () => {
+      // Load the persistent, merged library only after the user explicitly
+      // chooses "View Library" on the completed scan screen.
+      try {
+        const saved = await invoke("load_library");
+        if (mounted && saved) setLibrary(saved);
+      } catch (error) {
+        console.error("Could not open the saved STOROGRAM library:", error);
+      }
+      if (mounted) setView("library");
     };
     const updateLibrary = (event) => {
       const plan = event.detail?.plan;

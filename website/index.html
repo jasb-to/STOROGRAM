@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f5f7">
-  <meta name="description" content="A calmer home for your photos. STOROGRAM makes a safe copy, organises your memories and leaves your originals alone.">
+  <meta name="description" content="A calmer home for your photos. STOROGRAM organises a separate library copy and leaves your originals alone.">
   <title>STOROGRAM — Your memories, beautifully sorted</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,70 +13,87 @@
 </head>
 <body>
   <header class="site-header wrap">
-    <a class="brand" href="#" aria-label="STOROGRAM home"><span class="brand-mark">✿</span><span><strong>STOROGRAM</strong><small>YOUR MEMORY LIBRARY</small></span></a>
+    <a class="brand" href="#" aria-label="STOROGRAM home"><img src="./storogram-icon.svg" alt="" width="42" height="42"><span><strong>STOROGRAM</strong><small>YOUR MEMORY LIBRARY</small></span></a>
     <a class="nav-link" href="#how-it-works">How it works</a>
   </header>
-
   <main>
     <section class="hero wrap">
       <div class="hero-copy">
         <span class="eyebrow"><span class="dot"></span> A LOVELY LITTLE HOME FOR YOUR PHOTOS</span>
         <h1>Your memories,<br><em>beautifully sorted.</em></h1>
-        <p class="hero-lede">A calmer way to organise the photos already on your computer. STOROGRAM makes a safe copy, finds the moments worth keeping close, and gives every photo a place.</p>
-        <div class="hero-actions">
-          <a class="button button-primary" href="#purchase">Get STOROGRAM <span aria-hidden="true">→</span></a>
-          <a class="text-link" href="#how-it-works">See how it works</a>
-        </div>
-        <div class="trust-row"><span>✓ Your originals stay untouched</span><span>✓ Photos analysed on your computer</span></div>
+        <p class="hero-lede">A calmer way to organise the photos already on your computer. STOROGRAM makes a separate library copy, helps you rediscover your favourites and gives every photo a place.</p>
+        <div class="hero-actions"><a class="button button-primary" href="#purchase">Get STOROGRAM <span aria-hidden="true">→</span></a><a class="text-link" href="#how-it-works">See how it works</a></div>
+        <div class="trust-row"><span>✓ Your source photos stay untouched during import</span><span>✓ Photo analysis runs locally</span></div>
       </div>
       <div class="hero-art" aria-label="Illustration of a tidy photo memory library">
-        <div class="photo photo-one"><span>☀</span><small>summer days</small></div>
-        <div class="photo photo-two"><span>✿</span><small>little moments</small></div>
-        <div class="photo photo-three"><span>⌂</span><small>family time</small></div>
+        <div class="photo photo-one"><span>☀</span><small>summer days</small></div><div class="photo photo-two"><span>✿</span><small>little moments</small></div><div class="photo photo-three"><span>⌂</span><small>family time</small></div>
         <div class="memory-card"><span class="memory-icon">✧</span><small>YOUR MEMORY LIBRARY</small><strong>A place for<br>every moment.</strong><span class="memory-dots">● ● ●</span></div>
       </div>
     </section>
 
-    <section class="feature-band">
-      <div class="wrap features">
-        <article><span class="feature-icon">▧</span><h3>One lovely library</h3><p>Bring photos together and browse them in one organised place.</p></article>
-        <article><span class="feature-icon">✧</span><h3>Find the favourites</h3><p>Discover standout shots, screenshots and possible duplicates to review.</p></article>
-        <article><span class="feature-icon">♡</span><h3>Memories to revisit</h3><p>See a little reminder of photos taken on this day in years gone by.</p></article>
+    <section class="video-section">
+      <div class="wrap video-inner">
+        <div class="section-heading"><span class="eyebrow">TAKE A LITTLE LOOK</span><h2>See the Sorting Theater.</h2><p>A short look at STOROGRAM in action.</p></div>
+        <div class="video-frame" id="sorting-video">
+          <div class="video-poster"><span class="play-mark">▶</span><strong>Watch the STOROGRAM demo on Instagram</strong><button class="button button-primary" id="load-reel" type="button">Load video</button><a class="text-link" href="https://www.instagram.com/reel/DgxWyKgopmi/" target="_blank" rel="noopener noreferrer">Open the original Reel on Instagram</a></div>
+        </div>
+        <p class="video-note">The Instagram video is loaded only if you choose to view it. Instagram may use cookies and collect information when its player loads.</p>
       </div>
     </section>
+
+    <section class="feature-band"><div class="wrap features">
+      <article><span class="feature-icon">▧</span><h3>One lovely library</h3><p>Bring photos together and browse them in one organised place.</p></article>
+      <article><span class="feature-icon">✧</span><h3>Find the favourites</h3><p>Discover standout shots, screenshots and possible duplicates to review.</p></article>
+      <article><span class="feature-icon">♡</span><h3>Memories to revisit</h3><p>See a reminder of photos taken on this day in years gone by.</p></article>
+      <article><span class="feature-icon">⌘</span><h3>Make Trip Folders</h3><p>Gather selected photos into a named folder for a holiday, celebration or family moment.</p></article>
+    </div></section>
 
     <section class="how wrap" id="how-it-works">
       <div class="section-heading"><span class="eyebrow">SIMPLE BY DESIGN</span><h2>Your photos stay yours.</h2><p>STOROGRAM is built around a safe, straightforward process.</p></div>
       <div class="steps">
-        <article><span>01</span><div><h3>Choose your existing photo folder</h3><p>Choose the folder where your photos live now. STOROGRAM leaves it alone.</p></div></article>
-        <article><span>02</span><div><h3>Choose a separate safe-copy folder</h3><p>Choose a different folder where STOROGRAM can save a copy.</p></div></article>
-        <article><span>03</span><div><h3>Let STOROGRAM organise the copies</h3><p>Photo details are read locally and the copies are sorted into your library.</p></div></article>
-        <article><span>04</span><div><h3>You stay in control</h3><p>Moving photos or sending duplicates to Trash always needs your confirmation.</p></div></article>
+        <article><span>01</span><div><h3>Bring phone photos to your computer</h3><p>First copy photos to your Mac or PC using your phone's transfer workflow. Then choose that folder in STOROGRAM. The app does not import directly from phones in v1.</p></div></article>
+        <article><span>02</span><div><h3>Choose a separate library folder</h3><p>Choose a different destination where STOROGRAM can save a copy. Keep your source folder as it is.</p></div></article>
+        <article><span>03</span><div><h3>Let STOROGRAM organise the copies</h3><p>Photo details are read locally and copies are organised into your library by year, with helpful views for standout shots, screenshots and possible duplicates.</p></div></article>
+        <article><span>04</span><div><h3>You stay in control</h3><p>Moving library copies or sending duplicates to your system Trash requires your confirmation. Import does not modify the source photos.</p></div></article>
       </div>
     </section>
 
-    <section class="phone-guide">
-      <div class="wrap phone-inner">
-        <div><span class="eyebrow">COMING FROM YOUR PHONE?</span><h2>Start with a folder.<br>We'll help you get there.</h2><p>Use your computer's built-in photo tools or a compatible transfer app to copy photos from your phone. Then choose that folder in STOROGRAM.</p></div>
-        <div class="phone-platforms">
-          <div><b>iPhone</b><span>Mac: Image Capture or Photos</span><span>Windows: Apple Devices + Photos</span></div>
-          <div><b>Android</b><span>Windows: USB File Transfer</span><span>Mac: compatible MTP transfer app</span></div>
-        </div>
+    <section class="phone-guide"><div class="wrap phone-inner">
+      <div><span class="eyebrow">COMING FROM YOUR PHONE?</span><h2>Start with a folder.<br>We'll help you get there.</h2><p>Copy photos from your phone to a folder on your computer first. Then choose that folder in STOROGRAM.</p></div>
+      <div class="phone-platforms">
+        <div><b>iPhone</b><span>Mac: Image Capture or Photos</span><span>Windows: Apple Devices and Photos</span></div>
+        <div><b>Android</b><span>Windows: USB File Transfer</span><span>Mac: compatible MTP transfer app</span></div>
+        <p class="phone-note">DCIM may not contain every photo. Copy other Pictures or app folders you want too. Transfer steps vary by device.</p>
       </div>
-    </section>
+    </div></section>
 
-    <section class="purchase wrap" id="purchase">
-      <div class="purchase-card">
-        <span class="eyebrow">A FRESH START FOR YOUR PHOTO LIBRARY</span>
-        <h2>Make room for the memories.</h2>
-        <p>STOROGRAM desktop app for macOS and Windows.</p>
-        <div class="price">£14.99 <small>one-time purchase</small></div>
-        <p class="checkout-note">Secure checkout link will appear here when the store is ready.</p>
-      </div>
-    </section>
+    <section class="purchase wrap" id="purchase"><div class="purchase-card">
+      <span class="eyebrow">A FRESH START FOR YOUR PHOTO LIBRARY</span><h2>Make room for the memories.</h2>
+      <p>STOROGRAM desktop app for macOS and Windows.</p><div class="price">£14.99 <small>one-time purchase</small></div>
+      <a class="button button-primary checkout-button" href="mailto:jaspalbilkhu@hotmail.co.uk?subject=STOROGRAM%20launch%20availability">Launch offer — coming soon</a>
+      <p class="checkout-note">Secure checkout will be enabled once the store is approved and the download delivery is ready.</p>
+    </div></section>
   </main>
-
-  <footer class="site-footer wrap"><a class="brand" href="#"><span class="brand-mark">✿</span><span><strong>STOROGRAM</strong><small>YOUR MEMORY LIBRARY</small></span></a><p>Made for the moments you want to keep.</p><small>© <span id="year"></span> STOROGRAM</small></footer>
-  <script>document.getElementById("year").textContent = new Date().getFullYear();</script>
+  <footer class="site-footer wrap">
+    <a class="brand" href="#"><img src="./storogram-icon.svg" alt="" width="38" height="38"><span><strong>STOROGRAM</strong><small>YOUR MEMORY LIBRARY</small></span></a>
+    <p>Made for the moments you want to keep.</p>
+    <nav aria-label="Legal"><a href="./privacy.html">Privacy Policy</a><a href="./terms.html">Terms of Service</a><a href="mailto:jaspalbilkhu@hotmail.co.uk">Contact</a></nav>
+    <small>© <span id="year"></span> STOROGRAM</small>
+  </footer>
+  <script>
+    document.getElementById("year").textContent = new Date().getFullYear();
+    document.getElementById("load-reel").addEventListener("click", function () {
+      const frame = document.createElement("iframe");
+      frame.src = "https://www.instagram.com/reel/DgxWyKgopmi/embed";
+      frame.title = "STOROGRAM Sorting Theater video on Instagram";
+      frame.allow = "autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share";
+      frame.allowFullscreen = true;
+      frame.loading = "lazy";
+      frame.referrerPolicy = "strict-origin-when-cross-origin";
+      const container = document.getElementById("sorting-video");
+      container.replaceChildren(frame);
+      frame.focus();
+    });
+  </script>
 </body>
 </html>

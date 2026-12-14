@@ -6,49 +6,49 @@ const workflows = {
     title: "iPhone on Mac",
     intro: "Use Apple's built-in Image Capture app. Finder can show your iPhone, but it does not normally expose the DCIM folder as a regular browseable drive.",
     steps: [
-      "Connect your iPhone to your Mac with a cable, unlock it and tap Trust if asked.",
-      "Open Image Capture on your Mac (press Command + Space and search for “Image Capture”).",
-      "Choose your iPhone in the device list and select the photos or videos you want.",
-      "Choose a folder on your Mac as the import destination, then click Download.",
-      "Come back here and choose that downloaded folder in STOROGRAM."
+      "Connect your iPhone to your Mac with a data-capable cable. Unlock it and tap Trust This Computer if asked.",
+      "On your Mac, press Command + Space, search for Image Capture and open it.",
+      "Select your iPhone in the Devices list. Choose the photos or videos you want to copy.",
+      "At the bottom, choose a destination folder on your Mac, then click Download. Wait for the transfer to finish.",
+      "In STOROGRAM, choose that downloaded folder as the source. STOROGRAM will make its own separate library copy."
     ],
-    note: "If Image Capture cannot see the phone, try another data-capable cable, unlock the iPhone and reconnect it."
+    note: "Finder does not normally show iPhone photos as an ordinary USB drive. If Image Capture cannot see the phone, unlock it, reconnect with a data cable and approve Trust. If iCloud Photos is enabled with Optimize iPhone Storage, some originals may need to download to the iPhone first. DCIM may not include every app's saved images."
   },
   "Windows-iPhone": {
     title: "iPhone on Windows",
     intro: "Use Apple's Apple Devices app and the Windows Photos importer. Windows may also expose the DCIM folder in File Explorer after the phone is trusted.",
     steps: [
-      "Install or open Apple Devices from the Microsoft Store.",
-      "Connect your iPhone with a USB cable, unlock it and tap Trust This Computer.",
-      "Open the Photos app in Windows and choose Import → From a connected device.",
-      "Select the photos and videos, then import them into a folder on your PC.",
-      "Come back here and choose that folder in STOROGRAM."
+      "Install or open Apple Devices from the Microsoft Store if Windows needs Apple's device support.",
+      "Connect your iPhone with a data-capable USB cable, unlock it and tap Trust This Computer.",
+      "Open the Windows Photos app and choose Import → From a connected device (the wording can vary by Photos version).",
+      "Select the items and import them into a folder on your PC. Wait for the copy to finish before disconnecting.",
+      "In STOROGRAM, choose that copied folder. STOROGRAM will make its own separate library copy."
     ],
-    note: "If Windows does not detect the iPhone, check Apple Devices is installed, unlock the phone and approve the Trust prompt."
+    note: "If Photos does not find the iPhone, check Apple Devices is installed, unlock the phone and approve Trust. Some Windows setups also show Apple iPhone → Internal Storage → DCIM in File Explorer; this is not guaranteed. iCloud-only items and photos stored inside other apps may need a separate export."
   },
   "Windows-Android": {
     title: "Android on Windows",
     intro: "Android usually appears in File Explorer after you allow USB file transfer on the phone.",
     steps: [
-      "Connect your Android phone to your PC with a USB cable and unlock it.",
-      "On the phone, open the USB notification and choose File Transfer (sometimes called MTP).",
+      "Connect your Android phone to your PC with a data-capable USB cable and unlock it.",
+      "Swipe down on the phone, tap the USB notification and choose File Transfer / Android Auto (sometimes called MTP).",
       "Open File Explorer → This PC → your phone → Internal shared storage.",
-      "Copy DCIM (and any other photo folders you want) to a folder on your PC.",
-      "Come back here and choose that copied folder in STOROGRAM."
+      "Copy DCIM to a folder on your PC. Also copy Pictures, Movies or app folders if you want those items included.",
+      "Wait for the copy to finish. In STOROGRAM, choose the copied folder so it can make its separate library copy."
     ],
-    note: "Some phones need you to change the USB mode from Charging only to File Transfer. Menu names vary by manufacturer."
+    note: "If the phone does not appear, unlock it, reconnect and change USB mode from Charging only to File Transfer. Menu names vary by manufacturer. DCIM is not necessarily the whole photo library; include other folders you need."
   },
   "Mac-Android": {
     title: "Android on Mac",
     intro: "macOS Finder does not normally browse Android MTP storage directly. Use a compatible Android file-transfer app, then import the copied folder.",
     steps: [
-      "Install and open a reputable MTP file-transfer app for macOS, such as OpenMTP.",
-      "Connect your Android phone with a USB cable and unlock it.",
-      "On the phone, choose File Transfer (MTP) from the USB notification.",
-      "In the transfer app, copy DCIM and any other photo folders you want to a folder on your Mac.",
-      "Come back here and choose that copied folder in STOROGRAM."
+      "Install and open an Android MTP transfer app for macOS, such as OpenMTP, from its official source.",
+      "Connect your Android phone with a data-capable USB cable and unlock it.",
+      "On the phone, open the USB notification and choose File Transfer (MTP).",
+      "In the transfer app, copy DCIM to a folder on your Mac. Also copy Pictures or app folders if you want those photos included.",
+      "Wait for the copy to finish. In STOROGRAM, choose the copied folder so it can make its separate library copy."
     ],
-    note: "MTP apps and phone compatibility vary. If the connection fails, try another data cable, reconnect with the phone unlocked, or use the manufacturer's transfer instructions."
+    note: "macOS Finder does not normally browse Android MTP storage by itself. MTP app compatibility varies; if it fails, try another data cable, reconnect with the phone unlocked or use the phone manufacturer's transfer instructions. DCIM may not contain images saved by every app."
   }
 };
 
@@ -66,10 +66,10 @@ export default function ImportGuide({ onSelectFolder, busy = false }) {
 
       <ol className="mt-5 space-y-3">
         {[
-          "Choose the folder where your photos live now. STOROGRAM leaves it alone.",
-          "Choose a different folder where STOROGRAM can save a safe copy.",
-          "STOROGRAM reads photo details locally and sorts the copies into your library.",
-          "Moving photos or sending duplicates to Trash always needs your confirmation."
+          "If your photos are on a phone, use the instructions below to copy them to your Mac or PC first. Then choose that folder. STOROGRAM leaves it alone.",
+          "Choose a different folder where STOROGRAM can save a safe copy. Keep the source and backup folders separate.",
+          "STOROGRAM reads photo details locally and sorts the backup copies into your library.",
+          "Moving library copies or sending duplicate copies to your system Trash always needs your confirmation. Your phone originals and chosen source folder are not changed."
         ].map((step, index) => (
           <li key={step} className="flex items-start gap-3 text-xs font-bold leading-5 text-[#687267]">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#EEF5EA] text-[11px] font-black text-[#71966C]">{index + 1}</span>

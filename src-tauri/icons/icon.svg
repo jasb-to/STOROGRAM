@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sage" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#91BE8B"/>
+      <stop offset="1" stop-color="#679765"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="22"/>
+      <feOffset dy="18"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".18"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#sage)"/>
+  <circle cx="820" cy="210" r="118" fill="#F4D47B" opacity=".24"/>
+  <g filter="url(#shadow)">
+    <rect x="220" y="270" width="520" height="570" rx="76" fill="#FFFDF8" transform="rotate(-8 480 555)"/>
+    <rect x="292" y="222" width="520" height="570" rx="76" fill="#FFFDF8" transform="rotate(7 552 507)"/>
+    <rect x="344" y="284" width="340" height="300" rx="42" fill="#DCE9D6"/>
+    <path d="M365 540l92-112 78 83 55-63 73 92H365z" fill="#8FB48A"/>
+    <circle cx="593" cy="372" r="40" fill="#F0C86B"/>
+    <rect x="382" y="636" width="264" height="25" rx="12.5" fill="#D7DED2"/>
+    <rect x="382" y="685" width="190" height="22" rx="11" fill="#E8EADF"/>
+  </g>
+  <g fill="#F5D47A">
+    <path d="M800 105l20 58 58 20-58 20-20 58-20-58-58-20 58-20z"/>
+    <path d="M192 724l14 40 40 14-40 14-14 40-14-40-40-14 40-14z" opacity=".9"/>
+  </g>
+  <circle cx="786" cy="760" r="19" fill="#F7E7B2"/>
+  <circle cx="224" cy="250" r="13" fill="#F7E7B2" opacity=".9"/>
+</svg>

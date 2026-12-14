@@ -50,10 +50,10 @@ function collectMemory(plan) {
 
 function getLibraryStats(plan) {
   const records = plan?.photo_records ?? {};
-  const total = Object.keys(records).length || Number(plan?._library?.photo_count) || 0;
+  const total = Number(plan?.all_photo_paths?.length) || Number(plan?._library?.photo_count) || Object.keys(records).length || 0;
   const organized = new Set();
   Object.values(plan?.buckets?.years ?? {}).forEach((paths) => (paths ?? []).forEach((path) => organized.add(path)));
-  ["best_shots", "duplicates", "screenshots"].forEach((key) => (plan?.buckets?.[key] ?? []).forEach((path) => organized.add(path)));
+  ["best_shots", "duplicates", "screenshots", "unknown_date"].forEach((key) => (plan?.buckets?.[key] ?? []).forEach((path) => organized.add(path)));
   return { total, percent: total ? Math.min(100, Math.round(organized.size / total * 100)) : 0 };
 }
 
