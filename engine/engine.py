@@ -581,7 +581,7 @@ def organize_backup_plan(plan_file: Path, plan: dict, destination_value: str) ->
     years, duplicates, screenshots, unknown_date = defaultdict(list), [], [], []
     for old_path in paths:
         new_path = mapped(old_path)
-        category = categories.get(old_path)
+        category = categories.get(old_path, "Unknown Date")
         if category == "Duplicates":
             duplicates.append(new_path)
         elif category == "Screenshots":
